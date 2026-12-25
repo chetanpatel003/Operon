@@ -42,6 +42,13 @@ def near(p, q):
 
 
 def selected(w, monkeypatch):
+    """The drag starts on selected words: plain text, not a button (a click there does nothing else)."""
+    real = w.p.element_at
+
+    def words(x, y, full=False):
+        hit = real(x, y, full)
+        return dict(hit, kind="control") if hit and hit.get("name") == "Next" else hit
+    monkeypatch.setattr(w.p, "element_at", words)
     monkeypatch.setattr(w.p, "in_text_selection", lambda x, y: True, raising=False)
 
 

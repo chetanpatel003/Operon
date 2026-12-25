@@ -24,6 +24,8 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
+from ..same_name import words as name_words
+
 MAX_BYTES = 25_000_000          # a source file
 MAX_UNZIPPED = 250_000_000      # everything inside an Office file (a zip bomb stops here)
 MAX_ROWS = 100_000
@@ -261,12 +263,12 @@ _SAME = (("qty", "quantity", "qnty"), ("amt", "amount"), ("px", "price"), ("sl",
 
 
 def _key(s) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(s).lower().replace("&", "and").replace("%", "percent"))
+    return "".join(name_words(str(s).replace("&", "and").replace("%", "percent")))
 
 
 def _words(s) -> list[str]:
     spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(s))
-    return [w for w in re.split(r"[^a-z0-9]+", spaced.lower()) if w]
+    return name_words(spaced)
 
 
 def match_column(header: list[str], wanted: str) -> int | None:

@@ -14,10 +14,11 @@ import re
 import sys
 import threading
 
+from ..same_name import words as name_words
+
 # Words a label adds around the thing's own text: "Click the Export button".
 _FILLER = {"click", "press", "tap", "select", "choose", "open", "the", "a", "an", "button", "icon", "link", "tab",
            "menu", "option", "field", "box", "here", "this", "that", "column", "cell", "row", "header", "text"}
-_WORD = re.compile(r"[a-z0-9]+")
 MAX_WAIT_S = 1.0
 SCALE = 2  # recognition at twice the size finds small UI text far more often
 
@@ -140,7 +141,7 @@ def _read_windows(image) -> list:
 
 
 def _words_of(label: str) -> list[str]:
-    words = _WORD.findall((label or "").lower())
+    words = name_words(label)
     kept = [w for w in words if w not in _FILLER]
     return kept or words
 
@@ -153,7 +154,7 @@ def phrases(words, want: list[str]) -> list[tuple[float, float, float, float]]:
     out = []
     lines: dict[int, list] = {}
     for text, box, n in words:
-        norm = "".join(_WORD.findall(text.lower()))
+        norm = "".join(name_words(text))
         if norm:
             lines.setdefault(n, []).append((norm, box))
     for line in lines.values():

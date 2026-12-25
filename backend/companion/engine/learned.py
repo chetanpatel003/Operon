@@ -22,12 +22,12 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from ... import paths
+from ...same_name import file_name, words as name_words
 from ..autopilot.types import CommandKind
 
 MAX_PER_PLACE = 20
 MAX_STEPS = 25
 MIN_SCORE = 0.34
-_WORD = re.compile(r"[a-z0-9]+")
 _STOP = frozenset("a an the to in on of for and or my me please can you it this that with from at by up oculiz".split())
 
 
@@ -46,11 +46,14 @@ def place_of(where: str) -> str:
 
 
 def _file(place: str) -> Path:
-    return _dir() / ((re.sub(r"[^a-z0-9._-]+", "-", place)[:80] or "unknown") + ".json")
+    s = re.sub(r"[^a-z0-9._-]+", "-", place)[:80]
+    if not all(w.isascii() for w in name_words(place)):  # bug 94: "Почта" and "Музыка" were both "-"
+        s = file_name(place, 80)
+    return _dir() / ((s or "unknown") + ".json")
 
 
 def words(goal: str) -> set[str]:
-    return {w for w in _WORD.findall((goal or "").lower()) if w not in _STOP and len(w) > 1}
+    return {w for w in name_words(goal) if w not in _STOP and len(w) > 1}
 
 
 def step_of(cmd, ctl) -> str:

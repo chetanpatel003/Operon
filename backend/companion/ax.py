@@ -74,6 +74,27 @@ def _run(fn, timeout: float):
         return None
 
 
+def _answer(fn, timeout: float, broke, late):
+    """What fn answered; `broke` when it raised or never began (nothing was done); `late` when it began and didn't answer
+    in time (bug 111): it may have acted, or may act yet, so that is never "it didn't run"."""
+    began, lock, given_up = [], threading.Lock(), []
+
+    def go():
+        with lock:
+            if given_up:
+                return (broke,)  # its turn came after nobody waited for it any more: it does nothing
+            began.append(True)
+        try:
+            return (fn(),)
+        except Exception:
+            return (broke,)
+
+    got = _run(go, timeout)
+    with lock:
+        given_up.append(True)
+        return got[0] if got is not None else late if began else broke
+
+
 def warm_up() -> None:
     _run(lambda: __import__("ApplicationServices"), timeout=20)
 
@@ -549,6 +570,70 @@ def _under_pid(px: float, py: float) -> int:
     return 0
 
 
+def _ask(el, what: str, arg):
+    """A parameterised attribute's answer, or None."""
+    from ApplicationServices import AXUIElementCopyParameterizedAttributeValue
+
+    try:
+        err, v = AXUIElementCopyParameterizedAttributeValue(el, what, arg, None)
+    except Exception:
+        return None
+    return v if not err else None
+
+
+def _range(v) -> tuple[int, int] | None:
+    from ApplicationServices import AXValueGetValue, kAXValueCFRangeType
+
+    ok, r = AXValueGetValue(v, kAXValueCFRangeType, None) if v is not None else (False, None)
+    return (int(r[0]), int(r[1])) if ok else None
+
+
+def _selected_at(el, at) -> bool | None:
+    """Is the text of `el` at the point `at` (an AXValue) selected? None: it has no selection to tell by."""
+    sel = _range(_attr(el, "AXSelectedTextRange"))
+    if sel is not None:
+        here = _range(_ask(el, "AXRangeForPosition", at)) if sel[1] > 0 else None
+        return None if sel[1] > 0 and here is None else bool(here and sel[0] <= here[0] < sel[0] + sel[1])
+    marks = _attr(el, "AXSelectedTextMarkerRange")  # a web page: its text has places, not numbers
+    if marks is None:
+        return None
+    from ApplicationServices import AXTextMarkerRangeCopyEndMarker, AXTextMarkerRangeCopyStartMarker
+
+    def size(r) -> int:
+        n = _ask(el, "AXLengthForTextMarkerRange", r) if r is not None else None
+        return int(n) if n is not None else -1
+
+    total, here = size(marks), _ask(el, "AXTextMarkerForPosition", at)
+    if total <= 0 or here is None:
+        return False if total == 0 else None
+    before, after = (size(_ask(el, "AXTextMarkerRangeForUnorderedTextMarkers", [end, here]))
+                     for end in (AXTextMarkerRangeCopyStartMarker(marks), AXTextMarkerRangeCopyEndMarker(marks)))
+    return None if min(before, after) < 0 else before + after == total and after > 0
+
+
+def _in_selection(px: float, py: float) -> bool:
+    from ApplicationServices import AXValueCreate, kAXValueCGPointType
+    from Quartz import CGPoint
+
+    el, pid = _element_at_point(px, py)
+    if el is None or pid in (os.getpid(), os.getppid()):
+        return False
+    at = AXValueCreate(kAXValueCGPointType, CGPoint(px, py))
+    for _ in range(4):  # the text's own element, or the document around it
+        if el is None or _attr(el, "AXSubrole") == "AXSecureTextField":
+            return False
+        got = _selected_at(el, at)
+        if got is not None:
+            return got
+        el = _attr(el, "AXParent")
+    return False
+
+
+def in_selection(px: float, py: float, timeout: float = 0.5) -> bool:
+    """Is the point on selected text? A drag from there would move the text. Read only; False when it can't be told."""
+    return bool(_run(lambda: _in_selection(px, py), timeout))
+
+
 def _clickable_ancestor(el):
     first = el
     for _ in range(6):
@@ -634,14 +719,14 @@ def value_at(px: float, py: float, timeout: float = 0.5) -> str | None:
     return _run(lambda: _value_at(px, py), timeout)
 
 
-def _set_value_at(px: float, py: float, text: str) -> bool:
+def _set_value_at(px: float, py: float, text: str) -> bool | None:
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return False
     return _set_on(el, text)
 
 
-def _set_on(el, text: str) -> bool:
+def _set_on(el, text: str) -> bool | None:
     from ApplicationServices import AXUIElementSetAttributeValue
 
     a = _read(el)
@@ -649,17 +734,19 @@ def _set_on(el, text: str) -> bool:
             or a.get("AXSubrole") == "AXSecureTextField":
         return False
     try:
-        return AXUIElementSetAttributeValue(el, "AXValue", text) == 0
+        err = AXUIElementSetAttributeValue(el, "AXValue", text)
     except Exception:
         return False
+    return None if err == _NO_ANSWER else err == 0
 
 
-def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool:
-    return bool(_run(lambda: _set_value_at(px, py, text), timeout))
+def set_value_at(px: float, py: float, text: str, timeout: float = 0.8) -> bool | None:
+    """Was the value set? None: the app gave no answer in time, so it may be, or may be yet."""
+    return _answer(lambda: _set_value_at(px, py, text), timeout, False, None)
 
 
-def set_on(el, text: str, timeout: float = 0.8) -> bool:
-    return bool(_run(lambda: _set_on(el, text), timeout))
+def set_on(el, text: str, timeout: float = 0.8) -> bool | None:
+    return _answer(lambda: _set_on(el, text), timeout, False, None)
 
 
 # -- phase 5: focus, press, the focused element ------------------------------------
@@ -722,10 +809,11 @@ def focused(timeout: float = 0.4) -> dict | None:
 
 # AXError codes that mean nothing was done (the element or action isn't there).
 _NOT_DONE = {-25205, -25206, -25201, -25202, -25207, -25208}  # attribute/action unsupported, invalid element, ...
+_NO_ANSWER = -25204  # kAXErrorCannotComplete: the app didn't answer in time (_app gives it 0.35 s). It may have acted
 
 
 def _act_at(px: float, py: float, what: str) -> str:
-    """"ran", "unsupported" or "gone" for press or focus on the control at a point."""
+    """"ran", "unsupported", "gone" or, for a press, "unsure" (the app didn't answer) on the control at a point."""
     el, pid = _element_at_point(px, py)
     if el is None or pid in (os.getpid(), os.getppid()):
         return "gone"
@@ -742,6 +830,8 @@ def _do(el, what: str) -> str:
             if err or "AXPress" not in (names or ()):
                 return "unsupported"
             err = AXUIElementPerformAction(el, "AXPress")
+            if err == _NO_ANSWER:
+                return "unsure"
         else:
             err = AXUIElementSetAttributeValue(el, "AXFocused", True)
     except Exception:
@@ -798,7 +888,8 @@ def _act_in(pid: int, px: float, py: float, what: str, want: dict, value: str) -
     if "AXSecureTextField" in (a.get("AXRole"), a.get("AXSubrole")):
         return "unsupported"
     if what == "set_value":
-        return "ran" if _set_on(el, value) else "failed"
+        took = _set_on(el, value)
+        return "unsure" if took is None else "ran" if took else "failed"
     return _do(el, what)
 
 
@@ -898,7 +989,8 @@ def act_on(el, focus_only: bool = False, timeout: float = 0.8, menu: bool = Fals
     if menu:  # an app may answer only once the menu closes: no answer in time means it may well be open
         said = _run(lambda: _show_menu(el), timeout)
         return "unsure" if said is None else said
-    return _run(lambda: _act_on(el, focus_only), timeout) or ""
+    # a press that gave no answer may have run; the cursor alone does nothing, so there it is only "not told"
+    return _answer(lambda: _act_on(el, focus_only), timeout, "", "" if focus_only else "unsure")
 
 
 def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str:
@@ -915,7 +1007,8 @@ def confirm_focused(pid: int, cancel: bool = False, timeout: float = 0.6) -> str
 
 
 def press_at(px: float, py: float, timeout: float = 0.8) -> str:
-    return _run(lambda: _act_at(px, py, "press"), timeout) or "unsupported"
+    """"ran", "unsupported" or "gone" (nothing was pressed), or "unsure" (no answer in time: bug 111)."""
+    return _answer(lambda: _act_at(px, py, "press"), timeout, "unsupported", "unsure")
 
 
 def focus_at(px: float, py: float, timeout: float = 0.6) -> str:

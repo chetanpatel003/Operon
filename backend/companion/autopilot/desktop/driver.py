@@ -33,9 +33,10 @@ import re
 import time
 from typing import Optional
 
+from .... import apps
 from ... import escalate, platform, readback
 from ...platform import fingerprint as fp_mod
-from ...platform.base import Held, is_full_screen
+from ...platform.base import Held, Unsure, is_full_screen
 from ...platform.shared import iou
 from ...readback import has_words as _has_words, overlaps as _overlaps
 from .. import errors, tiers as tiers_mod
@@ -61,6 +62,9 @@ LOOKS_KEPT = 6  # looks whose controls are kept, to know which window a command 
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
 SCREEN_CHANGED = "screen_changed_there"  # the picture the planner aimed at isn't what is there now
+SELECTED_ACTS = "selected_words_on_a_control"  # a drag would move them, and the click that lets go of them would press it
+# What a click does something to, by its kind. Rows and cells aren't here: the words selected in one are its text.
+_ACTS = {"button", "splitbutton", "link", "checkbox", "radio", "menuitem", "tab", "slider", "header", "combobox"}
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
 POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
 # Bug 21: where else on a control the same click may go when something covers its middle, and the kinds of control that
@@ -79,6 +83,8 @@ WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: 
 # differently on the page) held the task for the whole 60 s step limit. A miss goes back to the planner, which looks
 # again and decides: another wait if something is still loading, or another way
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
+STILL_S = 0.2  # between two pictures of a spot, to see whether it stands still
+DRAGS_KEPT = 50  # earlier drags remembered (_moved_here): more than one reply holds
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
 # What sensitive.py found (escalate's "sensitive" result) -> the executor's reason codes. All go to the user.
@@ -125,6 +131,11 @@ class DesktopDriver:
         self.host = WindowHost(base, self.scope)
         self.signals = Signals(lambda: platform.get().cursor(), cancel=getattr(turn, "cancel", None))
         self.signals.start(watch=getattr(base, "watch", None) if watch else None, poll=poll)
+        self._card: Optional[dict] = None  # how the last card ended, until something is done after it (_card_ended)
+        self.scope.user_left = self._user_left
+        from ... import act as act_mod
+
+        act_mod.CONFIRMS.on_end(self._card_ended)
         self._refs = ctl.Refs()
         self._raw: dict[int, dict] = {}
         self._looked: Optional[Observation] = None  # the last look: what kind of screen a key is pressed on
@@ -165,7 +176,57 @@ class DesktopDriver:
         self.signals.stop()
 
     def carry_on(self) -> None:
+        self._card = None
         self.signals.carry_on()
+
+    def _card_ended(self, answered: bool) -> None:
+        """A card of Oculiz's was answered, or closed with no answer: the window in front then (the one behind the card,
+        when the user typed in the card itself), or for no answer the one at the last look."""
+        if self.closed:
+            return
+        seen, front = self.scope.front_seen, 0
+        try:
+            wins = platform.get().windows() if answered else None
+            for w in [wins.front, *wins.stack] if wins else []:
+                if w and w.get("hwnd") and not self._is_oculiz(w):
+                    front = int(w["hwnd"])
+                    break
+        except Exception:
+            front = 0
+        self._card = {"answered": answered, "at": time.monotonic(), "front": front if answered else seen}
+
+    def _user_left(self) -> bool:
+        """Bug 114: after a card, is the window in front one the user went to? Clicks and keys around a card aren't
+        taken for taking over (signals.py), so the task's window was raised over it. The order says it. The answer came
+        last: it means go on. Another window came to the front after the answer, with a click or key of the user's (or
+        nobody can say): theirs. A card nobody answered: any window that wasn't in front at the look before it. Never
+        Oculiz's own window, the task's, or a new one its app opened."""
+        card = self._card
+        if card is None:
+            return False
+        front = platform.get().windows().front or {}
+        hwnd = int(front.get("hwnd") or 0)
+        if not hwnd or hwnd == card["front"] or hwnd == self.scope.window.get("hwnd") or not (
+                card["front"] or card["answered"]):
+            return False
+        if self._is_oculiz(front):
+            return False
+        pid = int(self.scope.window.get("pid") or 0)
+        if pid and int(front.get("pid") or 0) == pid and hwnd not in self.scope.already_open:
+            return False
+        if not card["answered"] or self.signals.card_event_at > card["at"]:
+            return True
+        return not self.signals.watching and bool(card["front"])  # another one than at the answer, and nobody can say
+
+    def _still_away(self) -> bool:
+        try:
+            return self._user_left()
+        except Exception:
+            return True
+
+    @staticmethod
+    def _is_oculiz(window: dict) -> bool:
+        return bool({apps.canonical(str(window.get(k) or "")) for k in ("process", "app")} & set(apps.OWN))
 
     def confirm_next(self, command: Command) -> None:
         """F238 (UIX-T): the user's yes on Check's card for exactly this command: act()'s confirmed for its first way."""
@@ -338,6 +399,8 @@ class DesktopDriver:
         self._again = None
         if r.ok and press:
             self._pressed = press
+        if r.ok and self._card is not None and not await asyncio.to_thread(self._still_away):
+            self._card = None  # done with them back, or never gone; a step that needs no window in front settles nothing
         self.covered = await asyncio.to_thread(self._cover, command) if r.reason == errors.OFF_WINDOW else None
         return r
 
@@ -539,6 +602,16 @@ class DesktopDriver:
         return bool(name and (command.text or "").strip() and str(hit.get("kind") or "control") != "control"
                     and names_agree(name, command.text))
 
+    def _frame(self):
+        return getattr(self, "planner_frame", None) or getattr(self, "_last_image", None)
+
+    def _moved_here(self, px: float, py: float) -> bool:
+        """An end of a drag was changed by an earlier drag of ours, chosen from this same picture."""
+        frame = self._frame()
+        return any(f is frame and min(x, x2) - spot.HALF_W <= px <= max(x, x2) + spot.HALF_W
+                   and min(y, y2) - spot.HALF_H <= py <= max(y, y2) + spot.HALF_H
+                   for f, (x, y, x2, y2) in getattr(self, "_drags", ()))
+
     def _as_seen(self, command: Command, hit):
         """For a click aimed at a picture: a check, run once the pointer is there, that the spot still looks as it did
         in the picture the planner answered (`planner_frame`, set by the engine; else this driver's last one). Live,
@@ -546,7 +619,12 @@ class DesktopDriver:
         names a control there that agrees with the label, or there is no picture to compare with."""
         if self._label_names(command, hit):
             return None
-        frame = getattr(self, "planner_frame", None) or getattr(self, "_last_image", None)
+        return self._as_pictured(command.x, command.y)
+
+    def _as_pictured(self, x: float, y: float, moving: bool = False):
+        """A check that the spot looks as it did in the planner's picture; None when there is no picture. moving: a spot
+        that doesn't stand still (a video, a clock) can't be held to a picture, so it is no reason to stop."""
+        frame = self._frame()
         if frame is None:
             return None
 
@@ -556,12 +634,21 @@ class DesktopDriver:
                 window = (P.windows().front or {}).get("rect") or self.scope.window.get("rect")
             except Exception:
                 window = self.scope.window.get("rect")
-            was = spot.planned(frame, command.x, command.y, window)
+            was = spot.planned(frame, x, y, window)
             try:
                 now = P.capture_area(was[0]) if was is not None else None
             except Exception:
                 now = None
-            return now is None or spot.same(was[1], now)  # no picture can be taken: as before
+            if now is None or spot.same(was[1], now):  # no picture can be taken: as before
+                return True
+            if not moving:
+                return False
+            time.sleep(STILL_S)
+            try:
+                again = P.capture_area(was[0])
+            except Exception:
+                again = None
+            return again is not None and not spot.same(now, again)
         return check
 
     # -- Freefall parity: Drive mode's other pointer commands -------------------------------------------------------
@@ -1063,7 +1150,9 @@ class DesktopDriver:
                 return None
             tried = True
             try:
-                await asyncio.to_thread(P.focus_at, x, y)
+                there = await asyncio.to_thread(P.hold_at, x, y)  # the box itself; never a private field or Oculiz's own
+                if there is not None:
+                    await asyncio.to_thread(P.act_on, there, True)
             except Exception:
                 pass
             await self._sleep(0.1)
@@ -1195,6 +1284,8 @@ class DesktopDriver:
                     if (hit.get("password") or hit.get("secure")) or (hit and not _same_place(hit, raw)):
                         return done(False, reason=TEXT_NOT_THERE)
                     await asyncio.to_thread(P.perform, {"rect": list(raw["rect"])}, "set_value", command.text)
+            except Unsure:
+                pass  # no answer in time: what the box holds says it
             except Exception:
                 return done(False, reason=TEXT_NOT_THERE)
             seen, where, _ = await self._holds(P, raw, held, command.text)
@@ -1241,12 +1332,22 @@ class DesktopDriver:
         why = await self._ends_check(command, first)
         if why:
             return done(False, reason=why)
+        # bug 109: a start nothing names (a canvas) is held to the planner's picture, as a click_at is; not where a
+        # drag of Oculiz's own has changed that picture since (the next stroke of a drawing)
+        as_seen = None if self._moved_here(command.x, command.y) else self._as_seen(command, first[0])
+        # bug 128: and the place it is let go, whatever is read there (a folder can have moved up a row since). Both
+        # before the button goes down: from then on the end may look different, and nothing is left half dragged
+        end_seen = None if self._moved_here(command.x2, command.y2) else self._as_pictured(command.x2, command.y2, moving=True)
         drag = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
                             mods=list(command.mods), pid=pid)
 
         async def ready() -> str:
             """Just before a press: nobody stopped it, and both ends are still what they were."""
-            return self._halted() or await self._ends_check(command, first) or self._halted()
+            why = self._halted() or await self._ends_check(command, first)
+            for same in (as_seen, end_seen):
+                if not why and same is not None and not await asyncio.to_thread(same):
+                    why = SCREEN_CHANGED
+            return why or self._halted()
 
         async def send() -> ActResult:
             P = platform.get()
@@ -1260,7 +1361,10 @@ class DesktopDriver:
                     pass  # a shell that can't move it alone: what is there now is still checked
                 why = await ready() or await clear_selection(P)
                 if not why:
-                    return await drag()  # the shell presses, moves and lets go in one operation
+                    r = await drag()  # the shell presses, moves and lets go in one operation
+                    if r.ok:
+                        self._drags = [*getattr(self, "_drags", []), (self._frame(), pts)][-DRAGS_KEPT:]
+                    return r
             finally:
                 self.signals.done_acting()
             if why == errors.OFF_WINDOW:
@@ -1278,6 +1382,9 @@ class DesktopDriver:
                 hit = False
             if not hit:
                 return ""
+            now = await self._at(P, command.x, command.y)  # the control the words belong to
+            if now.get("kind") in _ACTS and not now.get("editable"):
+                return SELECTED_ACTS  # a link would open: the planner clears the selection itself, where that is safe
             r = await self._sender_click(done, command.x, command.y)()
             if not r.ok:
                 return r.reason  # still selected: a drag would move the text
@@ -1457,6 +1564,8 @@ class DesktopDriver:
         finally:
             self.signals.done_acting()
         self.last_outcome = out
+        if out.over:
+            self.at_point = out.over  # what of its own app's is over it, for the planner (bug 110)
         ok, changed, reason = self.result_of(out)
         if ok and changed:
             self._ours = out.ours

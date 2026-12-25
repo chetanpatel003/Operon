@@ -27,6 +27,7 @@ import uuid
 from pathlib import Path
 
 from . import apps, paths
+from .same_name import words as name_words
 
 _lock = threading.RLock()
 
@@ -424,7 +425,7 @@ async def _name_with_ai(skill: dict) -> dict | None:
 
 # =============================================================== replay
 def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+    return " ".join(name_words(s))
 
 
 def find(query: str) -> dict | None:

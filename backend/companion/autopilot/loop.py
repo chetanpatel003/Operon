@@ -1133,8 +1133,10 @@ def seed_gate_scope(rec, sites, approved: bool = False) -> None:
         if approved and callable(getattr(rec, "widen_scope", None)):
             for r in rules:
                 rec.widen_scope(r, tasks_mod.Approval("open_url", r.on, "user"))
-        elif callable(getattr(rec, "add_user_rules", None)):
-            rec.add_user_rules(rules)
+        else:  # the request's words: a suggestion pill's hold for its own request only (tasks.add_word_rules)
+            add = getattr(rec, "add_word_rules", None) or getattr(rec, "add_user_rules", None)
+            if callable(add):
+                add(rules)
     except Exception:
         log.exception("task scope seed failed")
 

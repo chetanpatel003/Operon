@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
+from ...same_name import words as name_words
 from .. import sites
 
 MAX_DOMAINS = 3
@@ -100,8 +101,8 @@ def app_said(app: str, text: str) -> bool:
     asked for.' Shared by the engine (named) and the scope gate (names_app), so both read the words the same way."""
     if said(app, text):
         return True
-    names = re.findall(r"[a-z0-9]+", _fold(app))
-    typed = re.findall(r"[a-z0-9]+", _fold(text))
+    names = name_words(_fold(app))
+    typed = name_words(_fold(text))
     if not names or not typed:
         return False
     for n in names:

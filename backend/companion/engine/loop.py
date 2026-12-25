@@ -25,7 +25,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
-from ...same_name import either, fold, program
+from ...same_name import either, fold, program, words as name_words
 from ..autopilot import errors, keys as keys_mod, tiers, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
@@ -769,7 +769,7 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
     ctl = obs.control(ref) if obs is not None else None
     if ctl is None:
         return bare, ""
-    words = lambda t: {w for w in _re.findall(r"[a-z0-9]+", (t or "").lower())}  # noqa: E731
+    words = lambda t: set(name_words(t))  # noqa: E731
     want, have = words(said), words(ctl.name or "")
     if not want or not have or want <= have or have <= want:
         return bare, ""
@@ -815,7 +815,7 @@ def field_for(ctl: Control, obs: Optional[Observation]) -> Optional[Control]:
 
     boxes = [c for c in obs.controls if (c.role or "").lower() in TYPE_ROLES and not c.hidden and not c.secure
              and "disabled" not in c.state]
-    words = lambda t: set(_re.findall(r"[a-z0-9]+", (t or "").lower()))  # noqa: E731
+    words = lambda t: set(name_words(t))  # noqa: E731
     want = words(ctl.name)
     if want:
         named = [b for b in boxes if want <= words(b.name)]
@@ -2488,7 +2488,7 @@ class Engine:
             self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if speaks else tasks_mod.PLANNED)
             self.trace.event("line", **command_fields(cmd))
             if speaks:
-                await self.host.say(cmd.text[:2000])
+                await self.host.say(cmd.text)
                 self._ran_as_asked()
                 self._told += 1
                 self._shown_line = ""  # the card has the words already
@@ -2921,7 +2921,7 @@ class Engine:
                                  "The goal asks for something to be done, not only told: do it now, with this.")
             return True
         if ok:
-            raise _Finish(self._result(DONE, found[:2000]))
+            raise _Finish(self._result(DONE, found))
         self._answers.append("THE WEB SEARCH ISN'T AVAILABLE RIGHT NOW. Write done with what you know, saying plainly it "
                              "may be out of date and that they can ask you to open Google for it.")
         return False
@@ -3505,7 +3505,11 @@ class Engine:
                                     off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
                                     "clicked: aim at what the new PICTURE shows. "
-                                    if res.reason == "screen_changed_there" else "")
+                                    if res.reason == "screen_changed_there" else
+                                    "the words where the drag starts are already selected, and they are on a link or "
+                                    "a button: dragging would move them, clicking there would press it. Nothing was "
+                                    "done. Click plain text or an empty place first, so nothing is selected, then "
+                                    "drag again. " if res.reason == "selected_words_on_a_control" else "")
                                  + "Look at the screen and do it another way, not the same way again: the list, the "
                                    "PICTURE (click_at what you see, then type \"text\"), or the keyboard.")
             if res.reason == "screen_changed_there":
@@ -3698,7 +3702,7 @@ class Engine:
                 and self._files_acted is None)
 
     async def _done(self, cmd: Command) -> None:
-        words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
+        words = cmd.text.strip() or "Done."  # never cut (bug 76): the card scrolls, and the voice stops when told
         if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
             self.tasks.add_command("Finish", "done", tasks_mod.DONE)  # each change was made by the app, or refused
             raise _Finish(self._result(DONE, words))

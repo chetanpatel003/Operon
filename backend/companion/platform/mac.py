@@ -117,6 +117,11 @@ class MacSource:
 
         return ax.act_on(el, focus_only, menu=menu)
 
+    def in_selection(self, px: float, py: float) -> bool:
+        from .. import ax
+
+        return ax.in_selection(px, py)
+
     def press_at(self, px: float, py: float) -> str:
         from .. import ax
 
@@ -313,9 +318,7 @@ class MacPlatform:
         return self.src.get_clipboard()
 
     def in_text_selection(self, px: float, py: float) -> bool:
-        # TODO(Mac): AXSelectedTextRange of the AXTextArea at the point, against AXRangeForPosition. Until then a drag
-        # on selected text may move it (as on Windows before 19 Dec).
-        return False
+        return bool(self.src.in_selection(px, py))
 
     def covering(self, window: dict, point=None) -> dict | None:
         """What is in the way, from the window server's list: every level, unlike windows().stack."""
@@ -328,6 +331,19 @@ class MacPlatform:
             now = dict(window, rect=wins[at]["rect"]) if at is not None else window
             above = [macos._public(w, level=w["layer"], floating=w["layer"] > 0) for w in wins[:at]]
             return cover_of(above, self.windows().front, now, point)
+        except Exception:
+            return None
+
+    def window_exists(self, window: dict) -> bool | None:
+        """Bug 118: its number in the window server's full list, which has minimised and hidden windows and other Spaces'
+        too. An app that keeps a closed window for later leaves it there, just like a hidden one: that is True."""
+        try:
+            infos = self.src.window_infos(on_screen_only=False)
+            hwnd, pid = int(window.get("hwnd") or 0), int(window.get("pid") or 0)
+            if not infos or not hwnd:
+                return None
+            return any(int(w.get("kCGWindowNumber") or 0) == hwnd
+                       and (not pid or int(w.get("kCGWindowOwnerPID") or 0) == pid) for w in infos)
         except Exception:
             return None
 
@@ -538,9 +554,14 @@ class MacPlatform:
                 raise NotAttempted(r)
             return r == "ran"
         if action == "set_value":
-            return bool(self.src.set_value_at(px, py, value or ""))
+            r = self.src.set_value_at(px, py, value or "")
+            if r is None:
+                raise Unsure(action)
+            return bool(r)
         if action in ("press", "focus"):
             r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
+            if r == "unsure":
+                raise Unsure(action)
             if r != "ran":
                 raise NotAttempted(r)
             return True

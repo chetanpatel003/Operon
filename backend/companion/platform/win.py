@@ -13,7 +13,7 @@ that edge (routes.py), so companion.js is unchanged.
 from __future__ import annotations
 
 from .base import EMPTY_WINDOW, Held, Monitor, Shot, Windows, display_of, monitor_at
-from .base import NoShell, NotAttempted
+from .base import NoShell, NotAttempted, Unsure
 from .shell import ShellClient
 from .watch import Poller
 
@@ -46,6 +46,11 @@ class WinSource:
         from .. import displays
 
         return displays.window_at(px, py)
+
+    def window_exists(self, hwnd: int) -> bool:
+        import ctypes
+
+        return bool(ctypes.windll.user32.IsWindow(hwnd))
 
     def app_windows(self, area, limit: int) -> list[dict]:
         from .. import displays
@@ -342,6 +347,17 @@ class WinPlatform:
         except Exception:
             return None
 
+    def window_exists(self, window: dict) -> bool | None:
+        """Bug 118: IsWindow is true for a minimised or hidden one too."""
+        try:
+            hwnd = int(window.get("hwnd") or 0)
+            return self.src.window_exists(hwnd) if hwnd else None
+        except Exception:
+            return None
+
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        return "unsupported"  # UI Automation has no Enter of its own: the key goes
+
     def show_window(self, window: dict) -> bool:
         """F2 (tab_reuse): bring a window to the front (restored if minimised). A recorded source: False."""
         if not isinstance(self.src, WinSource):
@@ -405,9 +421,14 @@ class WinPlatform:
         x, y, w, h = element["rect"]
         px, py = self._map().to_phys(x + w / 2, y + h / 2)
         if action == "set_value":
-            return bool(self.src.set_value_at(px, py, value or ""))
+            r = self.src.set_value_at(px, py, value or "")
+            if r is None:
+                raise Unsure(action)
+            return bool(r)
         if action in ("press", "focus"):
             r = (self.src.press_at if action == "press" else self.src.focus_at)(px, py)
+            if r == "unsure":
+                raise Unsure(action)
             if r != "ran":
                 raise NotAttempted(r)
             return True

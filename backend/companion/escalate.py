@@ -199,11 +199,70 @@ def _holds(rect, x: float, y: float) -> bool:
     return bool(rect) and rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
 
 
-def on_top(P, scope, x: float, y: float) -> bool | None:
+_PLAIN = {"control", "text", ""}  # a kind that is no control of its own: a group, a picture, some words
+
+
+def _is_the_control(now: dict | None, want: dict, own: bool) -> bool:
+    """Is `now`, read at a point under another window of the app's own, the control `want`? (bug 110) `own`: `want` was
+    read in that very window. The read gives
+    the control that a piece of text or an icon belongs to. The place must match, and the names when both have one (a
+    count that ticks is no name); with a name missing, the kind. A box that is no control itself, around the control or
+    a piece in it, is the control's only when `own`: a floating video's box holds what is under it too. True when nothing can be read there."""
+    from .autopilot.desktop.driver import NAME_MIN, _stable
+    from .platform import fingerprint
+    from .platform.shared import iou
+
+    if not now or not now.get("rect") or not want.get("rect"):
+        return True
+    (x, y, w, h), (wx, wy, ww, wh) = now["rect"], want["rect"]
+    inside = x >= wx - 4 and y >= wy - 4 and x + w <= wx + ww + 4 and y + h <= wy + wh + 4
+    around = wx >= x - 4 and wy >= y - 4 and wx + ww <= x + w + 4 and wy + wh <= y + h + 4
+    same = iou(tuple(now["rect"]), tuple(want["rect"])) >= 0.5
+    kind = str(now.get("kind") or "")
+    if (inside or around) and not same and kind in _PLAIN and own:
+        return True
+    a, b = (_stable(str(c.get("name") or "").replace("(unlabelled)", "")) for c in (now, want))
+    if a and b:
+        return (same or inside or around) and (a == b or fingerprint.name_score(a, b) >= NAME_MIN)
+    return same and kind == str(want.get("kind") or "")
+
+
+def own_window_over(P, scope, x: float, y: float, want: dict | None, movable: bool = True) -> str:
+    """What another window of the task's own app has at the point, when that isn't the control `want` ("a button" when
+    it has no name). "" when none is there, or it is the control. A menu, a popup or a panel (bug 110), or an ordinary
+    window the app opened since the task began (bug 127: a dialog, a second window). One that was open before is never
+    the task's (_own_window_at). movable: count the ordinary ones, which raising the task's window may put behind."""
+    if not want:
+        return ""
+    mine = getattr(scope, "window", None) or {}
+    pid, hwnd = int(mine.get("pid") or 0), int(mine.get("hwnd") or 0)
+    try:
+        W = P.windows(point=(x, y))
+        over = next((m for m in W.popups or () if _holds(m.get("rect"), x, y) and int(m.get("pid") or pid) == pid), None)
+        read_in = "in_popup"
+        if over is None and movable and hwnd:
+            u, read_in = W.under or {}, "in_window"
+            if int(u.get("hwnd") or 0) not in (0, hwnd) and int(u.get("pid") or 0) == pid:
+                over = u
+        own = over is not None and int(over.get("hwnd") or 0) == want.get(read_in)
+        if over is None or (own and read_in == "in_window"):
+            return ""  # `want` is that window's own, and an ordinary window has nothing else over it here
+        now = P.element_at(x, y, True)
+    except Exception:
+        return ""
+    if _is_the_control(now, want, own):
+        return ""
+    return " ".join(str(now.get("name") or over.get("title") or "").split())[:60] or f"a {now.get('kind') or 'control'}"
+
+
+def on_top(P, scope, x: float, y: float, want: dict | None = None) -> bool | None:
     """Would a click at this point land in the task's own window? None when it can't be told. The window itself counts,
     and what it opened: a menu, or a window of the app that wasn't there when the task began (a dialog). Another window
     of the same app doesn't: live, 23 Dec, a second Chrome window over the task's took its clicks. Nor does another
-    app's window that floats above them all (bug 34: a picture-in-picture video took Background's press)."""
+    app's window that floats above them all (bug 34: a picture-in-picture video took Background's press), nor one of its
+    own app's, when it isn't where the control `want` is (bugs 110 and 127)."""
+    if own_window_over(P, scope, x, y, want):
+        return False
     mine = _own_window_at(P, scope, x, y)
     if mine is False or not getattr(scope, "window", None):
         return mine
@@ -246,22 +305,25 @@ def _own_window_at(P, scope, x: float, y: float) -> bool | None:
     return up == pid if up and pid else None
 
 
-def bring_on_top(scope, x: float, y: float) -> bool:
+def bring_on_top(scope, x: float, y: float, want: dict | None = None) -> bool:
     """The task's window at this point, brought forward when another one covers it. False: still covered."""
     from . import platform
 
     P = platform.get()
-    if on_top(P, scope, x, y) is not False:
+    if on_top(P, scope, x, y, want) is not False:
         return True
-    if only_a_float_covers(P, scope, x, y):
+    if own_window_over(P, scope, x, y, want, movable=False) or only_a_float_covers(P, scope, x, y):
         return False  # raising ours can't uncover it
-    return bring_forward(P, scope, lambda: on_top(P, scope, x, y) is not False, (x, y))
+    return bring_forward(P, scope, lambda: on_top(P, scope, x, y, want) is not False, (x, y))
 
 
 def bring_forward(P, scope, there, point=None) -> bool:
     """The task's window brought to the front; `there()` says whether that worked. A window that floats above every app
     can't be put behind: one try for each, then no more waiting on it (the driver says what is in the way)."""
     try:
+        left = getattr(scope, "user_left", None)
+        if callable(left) and left():
+            return False  # bug 114: the user went to that window after a card; it stays where they put it
         cover = P.covering(scope.window, point) if hasattr(P, "covering") else None
         key = (cover["hwnd"], point is not None) if cover and cover["floating"] else None
         if key is None or getattr(scope, "stuck_under", None) != key:
@@ -273,7 +335,7 @@ def bring_forward(P, scope, there, point=None) -> bool:
     return ok
 
 
-def press_point(host, rect) -> tuple[float, float]:
+def press_point(host, rect, want: dict | None = None) -> tuple[float, float]:
     """A point inside `rect` where the driven window (host.scope.window) is the window on top; when another covers all
     of it, the window is brought forward and it is looked for again. The centre when it can't be told (no driven window,
     the platform can't say) or it stays covered (run_step then does nothing)."""
@@ -289,7 +351,7 @@ def press_point(host, rect) -> tuple[float, float]:
     def in_sight() -> tuple[float, float] | None:
         for fx, fy in PRESS_FRACTIONS:
             pt = (x + w * fx, y + h * fy)
-            top = on_top(P, scope, *pt)
+            top = on_top(P, scope, *pt, want)
             if top:
                 return pt
             if top is None:
@@ -304,7 +366,8 @@ def press_point(host, rect) -> tuple[float, float]:
 
     try:
         P = platform.get()
-        if not uncovered() and not all(only_a_float_covers(P, scope, x + w * fx, y + h * fy)
+        if not uncovered() and not all(own_window_over(P, scope, x + w * fx, y + h * fy, want, movable=False)
+                                       or only_a_float_covers(P, scope, x + w * fx, y + h * fy)
                                        for fx, fy in PRESS_FRACTIONS):
             bring_forward(P, scope, uncovered, centre)
     except Exception:
@@ -353,6 +416,7 @@ class Outcome:
     attempts: list[Attempt] = field(default_factory=list)
     hit: dict | None = None   # the control last found
     tier: str = ""
+    over: str = ""            # covered: what a window of the task's own app has over the control (bug 110)
     ours: frozenset = frozenset()  # done: the dialogs our action opened (sensitive.dialogs_of)
 
 
@@ -446,14 +510,15 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
                 break
             turn.emit({"type": "status", "state": "retrying", "text": TRYING})
             record(turn, host, "retry", out.reason, "screen", way=way)
-        px, py = await asyncio.to_thread(press_point, host, hit["rect"])
+        px, py = await asyncio.to_thread(press_point, host, hit["rect"], hit)
         scope = getattr(host, "scope", None)
         control, through = hit, False
-        if scope is not None and not await asyncio.to_thread(bring_on_top, scope, px, py):
+        if scope is not None and not await asyncio.to_thread(bring_on_top, scope, px, py, hit):
             # Another window is at that point, so no way may act on what is there. Under a floating window, which can't
             # be put behind, the task's own app is asked for the control instead (Platform.perform, "in_app"): only the
             # ways that need no pointer.
-            through = await asyncio.to_thread(lambda: only_a_float_covers(platform_get(), scope, px, py))
+            out.over = await asyncio.to_thread(own_window_over, platform_get(), scope, px, py, hit)
+            through = not out.over and await asyncio.to_thread(only_a_float_covers, platform_get(), scope, px, py)
             if way == "click" or not through:
                 _attempt(Attempt(way, "not_attempted", "covered"))
                 blocked = True
@@ -486,7 +551,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
                            round((clock() - t1) * 1000)))
             continue
         ran += 1
-        if res.status in ("timeout", "unknown"):
+        told = not (res.status == "unknown" and res.detail.get("path") == "accessibility")
+        if res.status in ("timeout", "unknown") and told:
             # The overlay never reported: the click may still land. Never retried.
             _attempt(Attempt(way, UNSURE, res.status, round((clock() - t1) * 1000)))
             out.result, out.reason, out.status = UNSURE, res.status, res.status
@@ -499,6 +565,8 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
         c = await check(lambda: host.look(turn.prep), before, fp, kind, value, read,
                         settle=getattr(host, "settles", False) is True,
                         link=kind == "click" and str((fp or {}).get("role") or "") == "link")
+        if not told and c.result == FAILED:
+            c.result = UNSURE  # bug 111: the app gave no answer, so it may act yet: looked at and read back, never again
         _attempt(Attempt(way, c.result, c.reason, round((clock() - t1) * 1000)))
         if c.result == DONE:
             if app and way == "keyboard" and any(a.way == "press" and a.reason == "no_change" for a in out.attempts):
