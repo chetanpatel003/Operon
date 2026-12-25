@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 
-from ..same_name import both, either, readings, visible
+from ..same_name import both, either, in_words, readings, visible
 
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
@@ -117,6 +117,15 @@ def of_key_press(key: str, name: str = "", role: str = "", scope=None, *, live: 
     return ""
 
 
+def backs_out(key: str, name: str = "", role: str = "") -> bool:
+    """Bug 67: Enter on a focused button that is known to back out (risky.backs_out: Cancel, Close, Back) presses that
+    button and sends nothing. Every other button keeps asking in a task that sends: its name may be a Send in a language
+    no list here has. Ctrl+Enter and Cmd+Enter send wherever the keyboard is in many apps, so they aren't this."""
+    from .engine import risky
+
+    return key == "Enter" and (role or "").lower().strip() in _KEY_PRESSED | _LINKS and risky.backs_out(name)
+
+
 def _shown(name: str) -> str:
     return " ".join(str(name or "").split())[:120]
 
@@ -157,9 +166,7 @@ _AMOUNT = re.compile(r"\s*(?:[^\w\s]{1,3}\s?|(?:rs\.?|inr|usd|eur|gbp)\s?)?\d[\d
 
 
 def _has_words(name: str) -> bool:
-    n = _clean(name)
-    return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
-        r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
+    return in_words(_shown(name))
 
 
 # What a REQUEST's words commit to, finer than the scope's groups (TaskScope puts "submit" under "send": live, 23 Dec,
@@ -399,7 +406,7 @@ def of_focused_key(key: str, focus: dict | None, scope=None, *, live: bool = Fal
     if key == "Enter" and _BODY.search(name):
         return ""  # an email's own text: Enter starts a new line there (autopilot/keys.sends); Ctrl+Enter sends it
     got = of_key_press(key, name, role, scope, live=live, words=words)
-    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name):
+    if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name) and not backs_out(key, name, role):
         box = not role or role in _TEXT_BOXES
         got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")))
     return "" if got == SEND and f.get("ai") else got  # asking an AI assistant is a search
@@ -438,16 +445,19 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = ()) -> str:
+               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = (), alone: bool = False) -> str:
     """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting.
-    `focused`: (name, role) of the control that has the focus, for a key that presses it."""
+    `focused`: (name, role) of the control that has the focus, for a key that presses it. `alone`: nothing else shows
+    as focused, on a look no step has been taken since; without it a key is judged by the box it may be in, too."""
     if kind in ("click", "click_at"):
         return of_press(name, role, scope, live=live)
     if kind == "drag":
         return of_drop(drop, scope)
     if kind == "key":
-        return (of_key_press(key, *focused, scope=scope, live=live) if focused else "") or \
-            of_key(key, field_name, scope, field_value, live=live)
+        got = of_key_press(key, *focused, scope=scope, live=live) if focused else ""
+        if got or (alone and focused and backs_out(key, *focused)):
+            return got
+        return of_key(key, field_name, scope, field_value, live=live)
     return ""
 
 

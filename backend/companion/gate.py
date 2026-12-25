@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass, replace as _replace
 from urllib.parse import urlsplit
 
-from ..same_name import both, either, readings, visible
+from ..same_name import both, either, in_words, readings, visible
 from . import scope as scope_mod
 
 REFUSE, PASS, ASK = "refuse", "pass", "ask"
@@ -631,13 +631,7 @@ def _kind_of_role(role: str) -> str:
 def _has_words(name: str) -> bool:
     """The control's name says what it does in words ("Go", "The Inner Game of Tennis"), not only a symbol or an
     icon's name ("➤", "paper plane", "")."""
-    return both(_in_words, name)
-
-
-def _in_words(name: str) -> bool:
-    n = " ".join(name.split())
-    return bool(re.search(r"[^\W\d_]{2,}", n)) and not re.match(
-        r"^\W*(?:icon|button|img|image|svg|glyph|arrow|paper ?plane|plane|tick|check ?mark)?\W*$", n, re.I)
+    return both(in_words, name)
 
 
 def _button_may_commit(scope, c: dict, label: str) -> bool:
