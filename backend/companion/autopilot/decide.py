@@ -130,7 +130,7 @@ def build_prompt(req: DecideRequest) -> str:
 
 
 IDLE_STOP_S = 0.4        # a first line a newline has ended: this long without a word ends the reading
-IDLE_UNENDED_S = 1.5     # a first line that parses but no newline has ended yet ("click @2" may become "click @22")
+IDLE_UNENDED_S = 1.5     # a first line no newline has ended yet, that can't become another command
 
 
 def reply_whole(text: str, lines_only: bool = False) -> bool:
@@ -145,19 +145,31 @@ def reply_whole(text: str, lines_only: bool = False) -> bool:
 
 
 def quiet_limit(text: str) -> Optional[float]:
-    """How long a pause ends the reading: IDLE_STOP_S once the first line is ended and parses; IDLE_UNENDED_S when it
-    parses but no newline has ended it (a number may still be coming); None (wait for the stream) otherwise."""
+    """How long a pause ends the reading: IDLE_STOP_S once the first line is ended and parses; IDLE_UNENDED_S when no
+    newline has ended it but it can't become another command; None (wait for the stream) otherwise. No pause is long
+    enough for one that can ("click @2" of "click @22", bug 55): its newline or the reply's own end says it is whole."""
     from . import translator
 
     if reply_whole(text):
         return IDLE_STOP_S
     first = text.split("\n")[0]
-    return IDLE_UNENDED_S if first.strip() and translator.translate(first).ok else None
+    if not first.strip() or not translator.translate(first).ok or translator.may_become_another(first):
+        return None
+    return IDLE_UNENDED_S
 
 
 def whole_lines(text: str) -> str:
     """What reading stopped early leaves: once a whole command is in, the half-written line after it is dropped."""
     return text[:text.rfind("\n") + 1] if reply_whole(text) else text
+
+
+def without_half_line(text: str) -> str:
+    """What a reply that was cut off leaves: no last line that may be half of another command."""
+    from . import translator
+
+    head, _, last = text.rpartition("\n")
+    half = last.strip() and translator.translate(last).ok and translator.may_become_another(last)
+    return head if half else text
 
 
 @dataclass
@@ -176,7 +188,7 @@ class BrainDecider:
             raise DecideError(str(e)) from e
         meter: dict = {}
         out: list[str] = []
-        size, early = 0, True
+        size, early, full = 0, True, False
         text = build_prompt(request)
         img = request.observation.image
         content = text if img is None else [{"type": "text", "text": text}, {
@@ -200,6 +212,7 @@ class BrainDecider:
                     out.append(chunk)
                     size += len(chunk)
                     if size >= MAX_REPLY_CHARS:  # one command is short: stop paying for the rest
+                        full = True
                         break
                     if reply_whole("".join(out), lines_only=True):
                         break  # MAX_CHAIN whole lines: nothing more can be used
@@ -213,8 +226,13 @@ class BrainDecider:
         self.last_meter = meter
         usage = meter.get("usage") or None
         tokens = {"input": int(usage.get("input", 0)), "output": int(usage.get("output", 0))} if usage else None
-        reply = "".join(out)
-        return DecideReply(text=whole_lines(reply) if early else reply, tokens=tokens, cost=meter.get("credits"),
+        reply = whole_lines("".join(out)) if early else "".join(out)
+        if full or meter.get("ended"):  # cut off: by us, or before the model had finished (clients/base.py)
+            whole = without_half_line(reply)
+            if reply.strip() and not whole.strip():
+                raise DecideError("the reply was cut off")
+            reply = whole
+        return DecideReply(text=reply, tokens=tokens, cost=meter.get("credits"),
                            ms=round((time.monotonic() - t0) * 1000))
 
 

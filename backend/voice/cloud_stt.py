@@ -3,8 +3,9 @@ tasks"). What the user says after the talk key or the wake word goes, as a short
 POST /ai/listen, which sends it on to Deepgram; the Deepgram key lives only on the server. Speaking is unchanged
 (Kokoro). The wake word itself ("Hey Oculiz") is still heard on this computer, so the always-on mic never leaves it.
 
-Whisper on this computer stays the fallback: signed out, no internet, a slow or failed answer, or listening set to
-local (settings.json "listen_with": "local") all give None here, and session.heard uses Whisper as before.
+Whisper on this computer stays the fallback: signed out, no internet, a slow or failed answer, a language the server
+doesn't take, or listening set to local (settings.json "listen_with": "local") all give None here, and
+session.heard uses Whisper as before.
 Windows and Mac: the same code (httpx, numpy, the account's token from the keychain)."""
 
 from __future__ import annotations
@@ -22,6 +23,14 @@ MAX_TERMS, MAX_TERM = 40, 48
 CLEAR_CONFIDENCE = 0.6   # Deepgram's own confidence for the words; below it the line isn't "clear" (as Whisper's odds)
 _COOLDOWN_S = 60.0       # after the server is unreachable, Whisper for this long (no 6 s wait on every turn)
 _down_until = 0.0
+_aside: dict[str, float] = {}  # language → until when Whisper hears it: the server answered, but couldn't hear this one
+# The languages the server's model (nova-3, general) takes, by two-letter code: every one on Deepgram's own page,
+# https://developers.deepgram.com/docs/models-languages-overview, read 25 Dec 2026. Any other goes straight to Whisper
+# (takes), with no call that would only fail.
+LANGUAGES = frozenset(
+    "ab af ak am ar as az be bg bn bs ca cs cy da de dv el en es et eu fa fi fr fy gl gu ha he hi hr hu hy id is it ja "
+    "ka kk kn ko ks ky lg lt lv mk ml mn mr ms ne nl no nr or pa pl ps pt ro ru rw sd si sk sl sq sr sv sw ta te th tl "
+    "tn tr ug uk ur uz ve vi xh yo zh zu".split())
 
 
 @dataclass
@@ -70,10 +79,19 @@ def enabled() -> bool:
         return True
 
 
+def takes(language: Optional[str]) -> bool:
+    """The server's model hears this language ("multi": several at once; "en-IN" goes by its language)."""
+    lang = (language or "multi").strip().lower()
+    return lang == "multi" or lang.replace("_", "-").split("-")[0] in LANGUAGES
+
+
 def transcribe(audio, hint_words: Optional[Sequence[str]] = None, language: Optional[str] = None) -> Optional[Heard]:
     """The words Deepgram heard, or None (Whisper answers instead). Never raises. Blocking: run it in a thread."""
     global _down_until
-    if audio is None or not enabled() or time.monotonic() < _down_until:
+    language = language or "multi"
+    if audio is None or not enabled() or not takes(language):
+        return None
+    if time.monotonic() < max(_down_until, _aside.get(language, 0.0)):
         return None
     n = int(getattr(audio, "size", 0) or 0)
     if n < MIN_S * RATE or n > MAX_S * RATE:
@@ -85,7 +103,7 @@ def transcribe(audio, hint_words: Optional[Sequence[str]] = None, language: Opti
         return None
     import httpx
 
-    params = [("language", language or "multi")] + [("keyterm", t) for t in terms(hint_words)]
+    params = [("language", language)] + [("keyterm", t) for t in terms(hint_words)]
     t0 = time.perf_counter()
     try:
         r = httpx.post(oculiz_account.server_url() + "/ai/listen", params=params, content=wav_bytes(audio),
@@ -94,8 +112,8 @@ def transcribe(audio, hint_words: Optional[Sequence[str]] = None, language: Opti
         _down_until = time.monotonic() + _COOLDOWN_S
         return None
     if r.status_code != 200:
-        if r.status_code >= 500:
-            _down_until = time.monotonic() + _COOLDOWN_S
+        if r.status_code >= 500:  # it answered, so it is there: this may be only the language (today's worker says 503
+            _aside[language] = time.monotonic() + _COOLDOWN_S  # for one Deepgram refuses, as for a busy moment)
         return None
     try:
         d = r.json()
@@ -108,3 +126,4 @@ def transcribe(audio, hint_words: Optional[Sequence[str]] = None, language: Opti
 def _reset_for_tests() -> None:
     global _down_until
     _down_until = 0.0
+    _aside.clear()

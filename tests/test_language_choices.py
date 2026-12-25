@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from backend import settings
 from backend.companion import hearing
+from backend.voice import cloud_stt
 
 ROOT = Path(__file__).resolve().parent.parent
 JS = (ROOT / "frontend" / "extras.js").read_text(encoding="utf-8")
@@ -34,13 +35,25 @@ def served(client):
 
 
 # -- the backend's list ----------------------------------------------------------------------------------------------
-def test_the_choices_are_auto_english_and_the_script_table(client):
+def test_the_choices_are_auto_english_and_what_both_recognisers_hear(client):
     from faster_whisper.tokenizer import _LANGUAGE_CODES
 
     d = served(client)
     values = [i["value"] for i in d["items"]]
     assert values[:3] == ["auto", "en", "hi"] and len(values) == len(set(values)) and d["selected"] == "en"
-    assert set(values) - {"auto", "en"} == {c for c in TABLE if c in _LANGUAGE_CODES and len(c) == 2}
+    # bug 46: the Latin-script ones too, when Deepgram's nova-3 is known to take them
+    assert set(values) - {"auto", "en"} == {c for c in _LANGUAGE_CODES if len(c) == 2 and c != "en"
+                                            and c in TABLE | cloud_stt.LANGUAGES}
+    assert {"fr", "es", "de", "pt", "it", "tr", "vi", "ta"} <= set(values)
+
+
+def test_a_language_only_one_recogniser_hears_is_not_added(client, monkeypatch):
+    values = {i["value"] for i in served(client)["items"]}
+    assert not values & {"la", "mt", "lb", "jw"}  # Whisper only
+    assert not values & {"zu", "xh", "rw"}  # Deepgram only
+    monkeypatch.setattr(cloud_stt, "LANGUAGES", frozenset({"mt"}))
+    values = {i["value"] for i in served(client)["items"]}
+    assert "mt" in values and "fr" not in values and "ta" in values
 
 
 def test_every_choice_can_be_heard_by_both_recognisers(client):
@@ -67,7 +80,7 @@ def test_without_whisper_the_basic_choices_are_still_there(monkeypatch):
     assert [i["value"] for i in hearing.choices("en")] == ["auto", "en", "hi"]
 
 
-@pytest.mark.parametrize("value", ["hi", "ta", "auto", "en"])
+@pytest.mark.parametrize("value", ["hi", "ta", "auto", "en", "fr"])
 def test_a_choice_round_trips(client, value):
     assert client.post("/api/companion/settings", json={"companion_language": value}).json()["companion_language"] == value
     assert settings.load()["companion_language"] == value and served(client)["selected"] == value
@@ -146,6 +159,8 @@ def test_the_page_names_the_languages_and_saves_the_one_picked(client, tmp_path)
     out = page(tmp_path, served(client), pick="ta")
     names = dict(out["options"])
     assert (names["en"], names["hi"], names["ta"]) == ("English", "Hindi / Hinglish", "Tamil")
+    assert (names["fr"], names["es"], names["de"]) == ("French", "Spanish", "German")
+    assert not [c for c, n in names.items() if n == c]  # the page has a name for each
     assert out["note"] == "Listens as English only" and out["posted"]["companion_language"] == "ta"
     rest = [n for _, n in out["options"][3:]]
     assert rest == sorted(rest)

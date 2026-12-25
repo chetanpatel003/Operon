@@ -64,8 +64,8 @@ async def _decide(monkeypatch, pieces, tail_s=30.0):
 async def test_decide_acts_when_the_command_is_whole(monkeypatch):
     text, took = await _decide(monkeypatch, ["click @", "22\n"])
     assert text == "click @22\n" and took < decide.IDLE_STOP_S + 1
-    text, took = await _decide(monkeypatch, ["click @22"])  # no newline: the longer quiet time
-    assert text == "click @22" and decide.IDLE_UNENDED_S <= took < decide.IDLE_UNENDED_S + 1
+    text, took = await _decide(monkeypatch, ['key "Enter"'])  # no newline, but nothing it can become: the longer quiet
+    assert text == 'key "Enter"' and decide.IDLE_UNENDED_S <= took < decide.IDLE_UNENDED_S + 1
 
 
 async def test_a_number_still_coming_is_waited_for(monkeypatch):

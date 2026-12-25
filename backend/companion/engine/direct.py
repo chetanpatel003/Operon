@@ -581,7 +581,7 @@ async def _run_set(call: Call, turn, host, named: bool) -> Outcome:
         return Outcome(False, e.message)
     if named or call.what in HARMLESS:
         try:
-            turn.task.add_user_rules([tasks_mod.ScopeRule("setting", call.what)])
+            turn.task.add_word_rules([tasks_mod.ScopeRule("setting", call.what)])
         except Exception:
             pass  # the gate then asks, as for any other setting
     res = await act_mod.act(turn, host, act_mod.Action("setting", {"name": call.what, "value": value}), profile="files")
