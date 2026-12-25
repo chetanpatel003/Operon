@@ -15,7 +15,9 @@ before.
     click                                       the control under the pointer   click karo
     type <text>                                 into the focused field
     open <app>                                  open app (the Files launch, through act())    <app> kholo
-    again | a little more | another page        within REPEAT_S of a scroll: the same (more: half of it)
+    again | a little more                       within REPEAT_S of a scroll, a zoom, or the volume or brightness moved:
+                                                the same way again (more: a small step)
+    another page                                within REPEAT_S of a page: that way
                                                 (phir se, thoda aur)
     play <x> on youtube|spotify                 E9: the play lookup (connected account, then the worker's /ai/play),
     <x> youtube pe chalao / spotify pe bajao    no planner call; <x> itself has no joiner or punctuation
@@ -39,7 +41,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 from . import direct
@@ -50,6 +52,7 @@ REPEAT_S = 15.0
 FOLLOW_S = 120.0  # "keep scrolling", "scroll more": these say what they are, so the last scroll's direction holds this
 # long (a spoken conversation pauses); a bare "more" or "again" says nothing by itself and keeps REPEAT_S
 MAX_SCROLLS = 10
+MORE_STEP = 10  # "a little more" volume or brightness: at most this much, however big the last step was
 MAX_PAGES = 10
 MAX_TYPE = 200
 MAX_PRESSES = 20
@@ -80,13 +83,14 @@ _CLICK = re.compile(r"^click(?:\s+(?:here|there|it|that))?$", re.I)
 _CLICK2 = re.compile(r"^(?P<k>double|right)[\s-]?click(?:\s+(?:here|there|it|that))?$", re.I)
 _ZOOM = {"zoom in": "cmd+=", "zoom out": "cmd+-", "reset zoom": "cmd+0", "actual size": "cmd+0",
          "zoom reset": "cmd+0"}
+_SIZES = frozenset(canonical(k) for k in ("cmd+=", "cmd++", "cmd+-"))  # bigger and smaller: zoom, or a page's text
 _TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
 _OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
 _TIMES = re.compile(r"^(?P<k>.+?)\s+(?:(?P<w>once|twice|thrice)|" + _N.replace("(", "(?P<n>", 1) + r"\s+times?)$", re.I)
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
-_MORE = re.compile(r"^(?:a\s+(?:little|bit|tad)\s+more|little\s+more|bit\s+more|thoda\s+(?:aur|or)|thora\s+aur)$",
-                   re.I)
+_MORE = re.compile(r"^(?:a\s+(?:little(?:\s+bit)?|bit|tad)\s+more|little\s+more|bit\s+more|"
+                   r"thoda\s+(?:aur|or)|thora\s+aur)$", re.I)
 _ASK_FOR_SOME = re.compile(r"^(?:some|any|a\s+(?:little\s+)?bit\s+of|a\s+little|a\s+few|a\s+couple\s+of)\s+(?=\S)", re.I)
 _KIND_OF_MUSIC = re.compile(r"\b(?:music|songs?|tunes?|beats|tracks?|playlists?|vibes|hits|instrumentals?|mix)\b", re.I)
 
@@ -138,7 +142,7 @@ def scroll_words(low: str, mem: "Memory", now: float) -> Optional["Instant"]:
         n = min(3, mem.count) if mem.recent(now, FOLLOW_S) and mem.unit == "scroll" else 3
         return _scrolls(d, max(n, 2))
     if _BARE_ON.match(low):  # by itself it could mean anything: only right after a scroll
-        if not mem.recent(now, FOLLOW_S):
+        if not mem.recent(now, FOLLOW_S) or mem.after_something_else():
             return None
         return _scrolls(mem.direction, max(min(3, mem.count), 2)) if mem.unit == "scroll" else _pages(mem.direction, 1)
     m = _MOVE.match(low)
@@ -236,14 +240,61 @@ class Instant:
     site: str = ""  # E9, play: youtube | spotify
 
 
+@dataclass(frozen=True)
+class Change:
+    """The last thing a task did that worked, whoever chose it (these rules or the planner). Bug 154: "decrease" turned
+    the volume down, and "a little bit more" turned it up."""
+    words: str               # as the task list says it, for the planner
+    again: Optional[Instant]  # the same once more; None: not something to do again without being asked for by name
+    more: Optional[Instant]   # a small step of it, the same way
+    at: float = 0.0
+
+
+def _change(done, words: str, now: float) -> Change:
+    """`done`: a direct.Call or a Command."""
+    again = more = None
+    if isinstance(done, direct.Call):
+        m = re.fullmatch(r"([+-])(\d+)|(up|down)", done.value.strip().lower()) if done.kind == "set" else None
+        if m:
+            sign = m.group(1) or ("+" if m.group(3) == "up" else "-")
+            words = f"{done.what.replace('_', ' ')} {'up' if sign == '+' else 'down'}"
+            again = Instant("direct", (done,))
+            small = f"{sign}{min(int(m.group(2)), MORE_STEP)}" if m.group(2) else done.value
+            more = Instant("direct", (replace(done, value=small),))
+        else:
+            words = f"{done.what} {done.value}".replace("_", " ").strip()
+    elif done.kind == CommandKind.SCROLL:
+        def scroll(n):
+            return Instant("scroll", (replace(done, amount=n),), direction=done.direction or "down", count=1,
+                           unit="scroll")
+        again, more = scroll(done.amount), scroll(max(1, (done.amount or 1) // 2))
+    elif done.kind == CommandKind.KEY and canonical(done.key or "") in _SIZES:
+        again = more = Instant("press", (done,))
+    return Change(" ".join(words.split())[:120], again, more, now)
+
+
 @dataclass
 class Memory:
-    """The last instant scroll, for again / a little more / another page (in memory, per app run)."""
+    """The last instant scroll, for keep scrolling / another page, and the last change of any kind, for again / a little
+    more (in memory, per app run)."""
     at: float = 0.0
     direction: str = ""
     count: int = 0
     unit: str = ""
     extra: dict = field(default_factory=dict)
+    last: Optional[Change] = None
+
+    def did(self, done, words: str, now: float) -> None:
+        self.last = _change(done, words, now)
+
+    def new_task(self) -> Optional[Change]:
+        """What the task before did last; from here on it is this task's own."""
+        was, self.last = self.last, None
+        return was
+
+    def after_something_else(self) -> bool:
+        """A bare "more" or "down" isn't about the last scroll: something else was done since."""
+        return self.last is not None and (self.last.again is None or self.last.again.unit not in ("scroll", "page"))
 
     def recent(self, now: float, within: float = REPEAT_S) -> bool:
         return bool(self.direction) and 0 <= now - self.at <= within
@@ -251,6 +302,8 @@ class Memory:
     def note(self, inst: Instant, now: float) -> None:
         if inst.unit in ("scroll", "page"):
             self.at, self.direction, self.count, self.unit = now, inst.direction, inst.count, inst.unit
+            more = _scrolls(inst.direction, max(1, inst.count // 2) if inst.unit == "scroll" else 1)
+            self.last = Change(f"{inst.unit} {inst.direction}", replace(inst, browser_only=False), more, now)
 
 
 MEMORY = Memory()
@@ -342,13 +395,9 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
     if low in _ZOOM:
         return Instant("press", (Command(CommandKind.KEY, key=_ZOOM[low]),))
     if _AGAIN.match(low):
-        if not mem.recent(now):
-            return None
-        return _pages(mem.direction, mem.count) if mem.unit == "page" else _scrolls(mem.direction, mem.count)
+        return mem.last.again if mem.last and 0 <= now - mem.last.at <= REPEAT_S else None
     if _MORE.match(low):
-        if not mem.recent(now):
-            return None
-        return _scrolls(mem.direction, max(1, mem.count // 2)) if mem.unit == "scroll" else _scrolls(mem.direction, 1)
+        return mem.last.more if mem.last and 0 <= now - mem.last.at <= REPEAT_S else None
     got = scroll_words(low, mem, now)  # before the joiners: "scroll to the top", "go to the bottom of the page"
     if got is not None:
         return got
