@@ -29,6 +29,7 @@ import time
 from typing import Optional
 from urllib.parse import urlsplit
 
+from .... import apps
 from ....same_name import program
 from ... import escalate, platform
 from ...platform import front as front_mod
@@ -135,6 +136,9 @@ class BrowserDriver(DesktopDriver):
             return front.get("hwnd") == self.scope.window.get("hwnd")
         return int(front.get("pid") or 0) == self.pid > 0
 
+    def _task_in_front(self) -> bool:
+        return self._front_is_mine()
+
     def _user_did(self) -> bool:
         """Did the user click or type since our last action? Before our first one a key says nothing: they are only
         using their computer while Oculiz reads and plans (the engine's own rule, loop.stopped). True when the shell
@@ -144,19 +148,37 @@ class BrowserDriver(DesktopDriver):
         since, at = max(self._acted_at, self._carried_at), self.signals.user_at
         return at.get("click", -1e9) > since or (self._acted_at > 0 and at.get("key", -1e9) > since)
 
+    def _came_by_itself(self) -> str:
+        """What is in front of the task's window without the user's doing: "browser" (another window of this browser),
+        "app" (another app's: a call, a reminder; bug 35), "" when it may be the user's doing or can't be told.
+        Another app's needs more: cmd+tab and typing look the same here, so any key counts, before our first action
+        too; and a task's window that isn't on the screen (another Space, minimised) was left, not covered. Oculiz's
+        own window is neither."""
+        try:
+            W = platform.get().windows()
+            front, pid = W.front or {}, int((W.front or {}).get("pid") or 0)
+            if not self.may_raise or not pid or self._user_did():
+                return ""
+            if pid == self.pid:
+                return "browser"
+            if self.signals.pause_requested() or self.signals.user_at.get("key", -1e9) > max(self._acted_at,
+                                                                                             self._carried_at):
+                return ""
+            if {apps.canonical(str(front.get(k) or "")) for k in ("process", "app")} & set(apps.OWN):
+                return ""
+            ours = self.scope.window.get("hwnd")
+            return "app" if ours and any(w.get("hwnd") == ours for w in W.stack) else ""
+        except Exception:
+            return ""
+
     def _to_front(self) -> bool:
         """Is the task's window in front? Several windows of one browser are normal (live, 23 Dec: Amazon opened in one
-        Chrome window with another in front, and the task stopped as "another tab or window"): when the one in front is
-        this browser's and the user did nothing, the task's window comes forward and it is checked again."""
+        Chrome window with another in front, and the task stopped as "another tab or window"), and so is another app's
+        window that comes up by itself: when the user did nothing, the task's window comes forward and it is checked
+        again."""
         if self._front_is_mine():
             return True
-        P = platform.get()
-        try:
-            if not self.may_raise or int((P.windows().front or {}).get("pid") or 0) != self.pid or self._user_did():
-                return False
-        except Exception:
-            return False
-        return escalate.bring_forward(P, self.scope, self._front_is_mine)
+        return bool(self._came_by_itself()) and escalate.bring_forward(platform.get(), self.scope, self._front_is_mine)
 
     def _blank(self, why: str) -> None:
         self.blank = {"why": why, "full_screen": self._full_screen()}
@@ -179,7 +201,8 @@ class BrowserDriver(DesktopDriver):
             self._settled = True
             waited, last = 0.0, len(obs.controls)
             host0 = (self._last or (None, None, ""))[2]
-            while last < SETTLE_ENOUGH and waited < SETTLE_MAX_S and not self.url_unreadable and not self._away:
+            while last < SETTLE_ENOUGH and waited < SETTLE_MAX_S and not self.url_unreadable and not self._away \
+                    and (self.blank or {}).get("why") != "not_front":
                 await asyncio.sleep(SETTLE_POLL_S)
                 waited += SETTLE_POLL_S
                 self._acted = True  # the page's own load changes its title: not the user switching tabs
@@ -200,12 +223,12 @@ class BrowserDriver(DesktopDriver):
 
     async def _observe_once(self, patient: bool = False) -> Observation:
         for again in (False, True):
-            await asyncio.to_thread(self._to_front)  # before reading: a browser's focus is in its front window
+            there = await asyncio.to_thread(self._to_front)  # before reading: a browser's focus is in its front window
             obs = await super().observe(patient=patient)
             if self.closed:
                 return obs
             page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
-            if again or self._front_is_mine() or not await asyncio.to_thread(self._to_front):
+            if again or self._front_is_mine() or not there or not await asyncio.to_thread(self._to_front):
                 break  # else another window came forward while it read: the task's is back, so read it once more
         self._page = page
         area = (page or {}).get("web_rect")
@@ -222,6 +245,13 @@ class BrowserDriver(DesktopDriver):
             self._blank("no_controls_in_page" if self._front_is_mine() else "not_front")
         now = (self._front_is_mine(), front_mod.title_hash(obs.title), host_of(url))
         if not now[0]:
+            if not self.hand_to_user and self._came_by_itself() == "app":
+                # Bug 35: the user did nothing and it stays there: named (`covered`), like a page that can't be read
+                # behind it, and what is under it isn't listed. A loop that waits for the user (hand_to_user) pauses.
+                self._blank("not_front")
+                if self.covered:
+                    return Observation(lane=self.lane, controls=(), title=obs.title, where=url,
+                                       window_id=obs.window_id, ts=obs.ts)
             self._went_away("front_window")  # the user went to another window
         elif self._last is not None and not self._acted and now != self._last \
                 and time.monotonic() - self._acted_at > ACT_GRACE_S:
