@@ -33,7 +33,8 @@ from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_K
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import asked_send, clip, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
-from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod, unplaced as unplaced_mod
+from . import modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
+from . import unplaced as unplaced_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import MAX_LINE, LineReader, TooLong
@@ -1033,6 +1034,9 @@ class Engine:
         self._order_place: Optional[tuple] = None  # the same, for the press being judged
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
+        self._searched: set = set()  # what this task typed into a search box (right_box)
+        self._at_point: Optional[str] = None  # what the last step clicked by its point, in the planner's words
+        self._aside = ""  # the command last held back for the words after it (right_box.aside)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
         self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
         self._last_insert = ""  # what went into a box just before: "paste" or the typed text (asked_send.joined)
@@ -2452,6 +2456,13 @@ class Engine:
                 raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
             self._miss("bad_line")
             raise _Replan()
+        only = right_box.aside(line)
+        if only and only != self._aside:  # told once: written again, it is meant
+            self._aside = only
+            self.trace.event("line", ok=False, reason="aside")
+            self._answers.append(f"NOT RUN, because you wrote more after it on its line: {line[:160]}\nIf you still "
+                                 "want it, write the command alone. Otherwise write the one you do want.")
+            raise _Replan()
         said = answer_words(line)  # an answer is text for the user: shown, never run, so nothing in it is refused
         parsed = translator.Parsed(Command(CommandKind.DONE if line.lstrip()[:4].lower() == "done" else CommandKind.SAY,
                                            text=said)) if said else translator.translate(line)
@@ -2512,6 +2523,21 @@ class Engine:
             return
         await self._command(cmd, t0)
 
+    async def _keyboard_box(self) -> Optional[Control]:
+        """The box that typing with no box named goes into. After a click on a point, as the planner called it: the
+        keyboard may not have moved there yet. Else read fresh, or off a look nothing was done since."""
+        name = self._at_point
+        if name is None:
+            read = getattr(self.driver, "typing_in", None)
+            at = await read() if callable(read) else None
+            if at is None:
+                return None if self._stale else asked_send.cursor_box(self._obs)
+            if not at["box"] or at["secure"]:
+                return None
+            name = at["name"]
+        same = [c for c in self._obs.controls if (c.role or "").lower() in asked_send._BOXES and c.name == name]
+        return same[0] if len(same) == 1 else Control(ref=0, role="textbox", name=name)
+
     async def _command(self, cmd: Command, t0: float, origin: str = "", use_model: bool = True) -> None:
         """One driver command, from a planner line or (E7) an instant command: safety, then the plan card (dry run)
         or act(). `origin` marks an instant command in the trace ("instant:<kind>"); its risk check never calls a
@@ -2535,6 +2561,14 @@ class Engine:
             self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
                                  "asked to close one thing: close only its tab, or write done if it is already closed.")
             raise _Replan()
+        if cmd.kind == CommandKind.TYPE and self.mode != Mode.DRY_RUN:
+            wrong = right_box.not_here(cmd, ctl or self._clicked or await self._keyboard_box(), self._obs, self.request,
+                                       self._searched, frozenset(self._people))
+            if wrong:
+                self.trace.event("line", ok=False, reason="name_in_a_chat")
+                self._answers.append(wrong)
+                self._miss("name_in_a_chat")
+                raise _Replan()
         self.safety.checked = ""  # an answer is for one press
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
@@ -3595,6 +3629,10 @@ class Engine:
             "textbox", "edit", "textfield", "text field", "searchbox", "search field", "combobox") else None
         tctl = (ctl or asked_send.cursor_box(self._obs) or clicked_box) if cmd.kind == CommandKind.TYPE else None
         self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
+        if cmd.kind == CommandKind.TYPE and res.ok and (asked_send._SEARCH.match(self._at_point or "")
+                                                        or self._typed is not None and self._typed.search):
+            self._searched.add(fold(cmd.text).strip(" .,"))
+        self._at_point = (cmd.text or "").strip() if cmd.kind == CommandKind.CLICK_AT else None
         if asked_send.pastes(cmd):
             self._pasted = True
         elif asked_send.sends(cmd, ctl):
