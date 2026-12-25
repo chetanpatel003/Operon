@@ -689,7 +689,7 @@ class EngineHost:
         from .. import loop as agent_loop
         from . import live
 
-        text = "\n".join(x for x in (" ".join(y.split()) for y in str(text or "").split("\n")) if x)[:2000]  # live: an answer was cut at 300 chars mid-sentence
+        text = "\n".join(x for x in (" ".join(y.split()) for y in str(text or "").split("\n")) if x)
         if not text:
             return
         self.ui.said.append(text)
