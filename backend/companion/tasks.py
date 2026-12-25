@@ -116,6 +116,10 @@ class ScopeRule:
     on: str = ""
     source: str = "user"  # always the user: their words at task start, or their yes to the gate
     allows: bool = True   # False: it only limits (the kind of file, that the task sends); it lets nothing through
+    # Bug 139: the user's own words settled this kind (or this one item): it lifts a limit from other words. `at`:
+    # when it was said, in the task's order (TaskRecord._said_now).
+    lifts: bool = False
+    at: int = field(default=0, compare=False)
 
     def __post_init__(self) -> None:
         if self.source != "user":
@@ -131,13 +135,16 @@ class Scope:
 
     def to_dict(self) -> dict:
         return {"rules": [{"action": r.action, "on": r.on, "source": r.source,
-                           **({} if r.allows else {"allows": False})} for r in self.rules],
+                           **({} if r.allows else {"allows": False}),
+                           **({"lifts": True} if r.lifts else {}), **({"at": r.at} if r.at else {})}
+                          for r in self.rules],
                 "set_at": self.set_at}
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Scope":
         d = d or {}
-        return cls(tuple(ScopeRule(r["action"], r.get("on", ""), allows=r.get("allows") is not False)
+        return cls(tuple(ScopeRule(r["action"], r.get("on", ""), allows=r.get("allows") is not False,
+                                   lifts=r.get("lifts") is True, at=int(r.get("at") or 0))
                          for r in d.get("rules") or []), float(d.get("set_at") or 0))
 
 
@@ -250,15 +257,22 @@ class TaskRecord:
         """Set the scope, once per task (at its start). False if already set."""
         if self._scope.set_at:
             return False
-        rules = tuple(scope.rules)
+        rules = self._said_now(scope.rules)
         if self.goal_pill:
             self._keep_for_pill(self.goal_pill, rules)
             rules = ()
         self._scope = Scope(rules, scope.set_at or time.time())
         return True
 
+    def _said_now(self, rules) -> tuple:
+        """The rules, those about a kind of file or one item marked with when they were said: after all others."""
+        kept = (*self._scope.rules, *(r for rs in self._pill_rules.values() for r in rs))
+        n = 1 + max((r.at for r in kept), default=0)
+        return tuple(replace(r, at=n) if "|" in r.on else r for r in rules)
+
     def _keep_for_pill(self, pill: str, rules) -> int:
-        have = self._pill_rules.get(pill, ())
+        rules = self._said_now(replace(r, lifts=False) for r in rules)
+        have = tuple(r for r in self._pill_rules.get(pill, ()) if not (r.at and r in rules))  # said again: now
         new = tuple(r for r in rules if r not in have)
         self._pill_rules[pill] = (*have, *new)
         return len(new)
@@ -287,9 +301,12 @@ class TaskRecord:
         executor's loop, with click/type/open rules for the sites the user's words name and the page their task
         starts on (autopilot/scope.py, the same sites its Check treats as the user's): nothing read from a screen,
         page or file ever gets here. Returns how many rules were new."""
-        new = tuple(r for r in rules if r not in self._scope.rules)
-        if new:
-            self._scope = Scope((*self._scope.rules, *new), self._scope.set_at or time.time())
+        rules, have = self._said_now(rules), self._scope.rules
+        new = tuple(r for r in rules if r not in have)
+        again = tuple(r for r in rules if r.at and r in have)  # a kind or an item said again: said now
+        if new or again:
+            self._scope = Scope((*(r for r in have if r not in again), *new, *again),
+                                self._scope.set_at or time.time())
         return len(new)
 
     @property

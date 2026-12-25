@@ -32,6 +32,7 @@ import json
 import os
 import re
 import time
+from dataclasses import replace
 from urllib.parse import parse_qsl, unquote, unquote_plus, urlsplit
 
 from ..same_name import fold
@@ -289,14 +290,38 @@ def fits_kind(on: str, path: str) -> bool:
 
 def off_kind(scope: Scope, action: str, path: str) -> str:
     """F68: the kind this file doesn't fit ("a PDF"), when the task's rule for `action`
-    in the file's folder names a kind of file and the file isn't one; "" otherwise."""
-    for r in scope.rules:
-        if r.action != action or "|" not in r.on:
-            continue
-        folder = folder_of(r.on)
-        if folder and within(path, folder) and not fits_kind(r.on, normalise_path(path)):
+    in the file's folder names a kind of file and the file isn't one; "" otherwise.
+
+    Bug 139: a limit is lifted for exactly what the user's own words settled (ScopeRule.lifts: a kind, or one item):
+    kinds they named add up, and a limit from any other words gives way to what they said after it."""
+    file = normalise_path(path)
+    said = [r for r in scope.rules if r.action == action and "|" in r.on and folder_of(r.on)
+            and within(path, folder_of(r.on))]
+    own = [r for r in said if r.lifts and r.allows and fits_kind(r.on, file)]
+    for r in said:
+        if not r.on.endswith(ITEM) and not fits_kind(r.on, file) and not any(r.lifts or o.at > r.at for o in own):
             return kind_label(r.on)
     return ""
+
+
+ITEM = " | item"  # "files in /d/todo.txt | item": exactly this file or folder, named or pointed at by the user
+
+
+def settled(rules, words: str, items) -> tuple[ScopeRule, ...]:
+    """Bug 139: a request's rules, with what the user's own `words` (as typed or heard clearly) settle marked: the kind
+    of file they name, and each of `items` (refs.items: paths) for the same actions. A kind only a file's own name says
+    ("report.pdf") settles that file, not every PDF; words with an exception or a "don't" settle nothing."""
+    from . import refs
+
+    if refs.excepts(words):
+        return tuple(rules)
+    kind = file_kind(refs.without_items(words, items))
+    out = [replace(r, lifts=True) if kind and r.on.endswith(f" | {kind}") else r for r in rules]
+    acts = dict.fromkeys(r.action for r in rules if folder_of(r.on))
+    if kind:
+        out += [ScopeRule(r.action, f"files in {folder_of(r.on)} | {kind}", lifts=True) for r in rules
+                if names_kind(r.on) and not r.on.endswith(f" | {kind}")]
+    return (*out, *(ScopeRule(a, f"files in {p}{ITEM}", lifts=True) for p in items if "|" not in p for a in acts))
 
 
 def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:

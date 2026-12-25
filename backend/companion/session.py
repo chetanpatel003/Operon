@@ -1244,6 +1244,7 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     if turn.task is not None:
         base = scope_mod.files_rules(text, turn.files_folder) + scope_mod.settings_rules(text)
         rules = base + scope_mod.terminal_rules(text, turn.files_folder, base)
+        rules = await asyncio.to_thread(_settled, turn, rules)
         pills_task = bool(turn.task.goal_pill)
         if not turn.task.scope.set_at and (turn.task_new or not pills_task):
             turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
@@ -1258,6 +1259,21 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     # the folder these words name, resolved (folders.ensure: allowed once for this task, no card)
     turn.files_folder_named = bool(turn.files_folder) and intent.files_folder(text) not in ("", "front") \
         and turn.own_words and not turn.pill
+
+
+def _settled(turn: "agent_loop.Turn", rules):
+    """Bug 139: the rules, with what the user's own words, as typed or heard, settle marked (scope.settled). Never a
+    suggestion's, an unclear line's, the model's or a question's words they only said "yes" to. The row they point at
+    is worked out once: a later step of the same turn may have shown another list."""
+    from . import refs
+
+    rec, words = turn.task, turn.heard
+    if not words or _not_own(turn, words) or not any(scope_mod.names_kind(r.on) for r in (*rules, *rec.scope.rules)):
+        return rules
+    if turn.pointed is None:
+        turn.pointed = refs.pointed(words, rec)
+    items = list(dict.fromkeys([*turn.pointed, *refs.named(words, rec, _task_folders(rec, turn.files_folder))]))
+    return scope_mod.settled(rules, words, items)
 
 
 def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None:

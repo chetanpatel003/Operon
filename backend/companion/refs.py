@@ -43,6 +43,92 @@ def nth(task, n: int) -> str:
     return rows[n - 1] if 1 <= n <= len(rows) else ""
 
 
+# Bug 139: which one item the user's own words name or point at.
+_IT_OBJECT = re.compile(r"\b(?:it|that|this one|that one)\b"
+                        r"(?=\s*(?:$|[,.!?]|(?:too|also|as well|now|please|to|into)\b))|\b(?:isko|ise|usko)\b", re.I)
+_EXCEPT = re.compile(r"\b(?:not|never|without|except|excluding|but|keep|leave|skip|spare|besides|unless|instead|"
+                     r"other than|apart from|dont|nahi|nahin|mat|chhod\w*|bina|siva|sivay|siwa)\b|n['’]t\b", re.I)
+_FILE_NAME = re.compile(r"[^\s*?\"'/\\]*[^\s*?\"'/\\.][^\s*?\"'/\\]*\.[a-z0-9]{1,5}\b", re.I)
+_PLACE_BEFORE = re.compile(r"\b(?:to|into|in|inside|under|from|as|on)\s+(?:my\s+|the\s+)?[\"']?$", re.I)
+_SEVERAL = re.compile(r"\s*(?:\d+|two|three|four|five|few|[a-z]{3,}s)\b", re.I)  # "the last images": not one row
+_STEM_MIN = 3
+
+
+def excepts(text: str) -> bool:
+    """The words leave something out or forbid ("everything but the images", "don't trash todo.txt")."""
+    return bool(_EXCEPT.search(text or ""))
+
+
+def _says(name: str, text: str) -> re.Match | None:
+    """`name` in the words, whole, as the thing meant and not as a place ("move it to Reports") or a new name."""
+    if name.lower() not in text.lower():
+        return None  # most files of a folder: no pattern made for each
+    for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-]|\.\w)", text, re.I):
+        if not _PLACE_BEFORE.search(text[:m.start()]):
+            return m
+    return None
+
+
+def _spoken_name(path: str, text: str) -> str:
+    """How the words name this file: its whole name, or its name without the ending when that isn't a kind of file."""
+    import os
+
+    from .scope import file_kind
+    from .terminal.seen import _GENERIC
+
+    name = os.path.basename(path.rstrip("/\\"))
+    if name and _says(name, text):
+        return name
+    stem = os.path.splitext(name)[0]
+    if len(stem) < _STEM_MIN or stem.lower() in _GENERIC or not _says(stem, text):
+        return ""
+    return "" if file_kind(stem) else stem
+
+
+def pointed(text: str, task) -> list[str]:
+    """The rows "the second one", "the first and the third" or "delete it" mean in the newest list shown."""
+    t = text or ""
+    out = [nth(task, int(m.group(3)) if m.group(3) else ORDINALS[(m.group(1) or m.group(2)).lower()])
+           for m in _ORD.finditer(t) if not _PLACE_BEFORE.search(t[:m.start()])
+           and not re.match(r"s\b", t[m.end():], re.I)
+           and (m.group(0).lower().split()[-1] not in ORDINALS or not _SEVERAL.match(t[m.end():]))]
+    lists = getattr(task, "lists", None) or []
+    if not out and _IT_OBJECT.search(text or "") and lists and len(lists[-1]["paths"]) == 1 \
+            and not getattr(task, "files", ()) and not getattr(task, "automation", ""):
+        out = [lists[-1]["paths"][0]]
+    return [p for p in dict.fromkeys(out) if p]
+
+
+NAMES_MAX = 2000
+
+
+def named(text: str, task, folders) -> list[str]:
+    """The files these words name, among those the task showed and those directly in its folders. A whole name wins
+    over a name without its ending."""
+    import itertools
+    import os
+
+    paths = [str(p) for p in task.shown()]
+    for f in folders:
+        try:
+            with os.scandir(f) as rows:
+                paths += [e.path for e in itertools.islice(rows, NAMES_MAX)]
+        except OSError:
+            continue
+    found = [(p, _spoken_name(p, text or "")) for p in dict.fromkeys(paths) if os.path.lexists(p)]
+    whole = [p for p, n in found if n and n.lower() == os.path.basename(p).lower()]
+    return whole or [p for p, n in found if n]
+
+
+def without_items(text: str, items) -> str:
+    """The words without the files they name and the rows they point at: what is left may name a kind of file."""
+    out = text or ""
+    for p in items:
+        n = _spoken_name(p, out)
+        out = re.sub(re.escape(n), " ", out, flags=re.I) if n else out
+    return _FILE_NAME.sub(" ", _ORD.sub(" ", out))
+
+
 def lines(text: str, task, display) -> list[str]:
     """The packet's lines for what the words point at in `task` (display(path) -> how it is shown)."""
     if task is None:
