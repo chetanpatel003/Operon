@@ -461,7 +461,7 @@ def _said_trash(scope, user_words=()) -> bool:
     words = " ".join(str(w) for w in user_words or ()) + " "
     words += " ".join(str(getattr(scope, a, "") or "") for a in ("goal", "request", "text"))
     words += " " + " ".join(str(getattr(r, "on", "") or "") + " " + str(getattr(r, "action", "") or "")
-                            for r in getattr(scope, "rules", ()) or ())
+                            for r in getattr(scope, "rules", ()) or () if getattr(r, "allows", True))
     return bool(_TRASH_WORDS.search(words))
 
 
@@ -681,7 +681,7 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
             return IRREVERSIBLE
         # The user, 20 Dec: in "send the screenshot to Chetan", attaching it is a step of the send (it goes nowhere until
         # Send, and it can be removed); the Send press is the one that asks. Only in a task whose words send.
-        if scope is not None and any(r.action == "send" for r in scope.rules) and \
+        if scope is not None and any(r.action == "send" and getattr(r, "allows", True) for r in scope.rules) and \
                 (attach_only(label) or attach_only(str(c.get("name") or ""))):
             return REVERSIBLE
         # A link opens a page: it commits only when its words say so (commit_label below), as the engine's own check
@@ -691,7 +691,7 @@ def control_tier(kind: str, control: dict | None, label: str, scope) -> str:
         # Live, 21 Dec, "... send it to Chetan on WhatsApp": 'Click "Chetan De Gea"' asked like the Send button. A
         # button named for the person the words send to opens their chat; it sends nothing. Any other button in a
         # task that sends, submits, pays or deletes still asks (F19: "Weiter" may be that language's Send).
-        if scope is not None and any(r.action == "send" for r in scope.rules) and \
+        if scope is not None and any(r.action == "send" and getattr(r, "allows", True) for r in scope.rules) and \
                 (names_recipient(label, scope) or names_recipient(str(c.get("name") or ""), scope)):
             return REVERSIBLE
         if scope is not None and c and not is_link(c) and str(c.get("kind") or _kind_of_role(role)) == "button" \
