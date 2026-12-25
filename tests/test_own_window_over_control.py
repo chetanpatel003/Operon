@@ -168,7 +168,55 @@ async def test_a_stroke_that_ends_on_an_earlier_one_goes(drive, monkeypatch):  #
     await d.close()
 
 
-# -- 108 ---------------------------------------------------------------------------------------------------------------
+# -- 108: a click that clears a selection does nothing else ----------------------------------------------------------
+@pytest.mark.parametrize("what,clicks_it", [
+    ({"kind": "link", "name": "Read more"}, False), ({"kind": "button", "name": "Send"}, False),
+    ({"kind": "tab", "name": "Reviews"}, False), ({"kind": "combobox", "name": "Size"}, False),
+    ({"kind": "combobox", "name": "Search", "editable": True}, True), ({"kind": "edit", "name": "Body", "editable": True}, True),
+    ({"kind": "control", "name": "It has been a while"}, True), ({"kind": "listitem", "name": "A point in a list"}, True),
+    ({"kind": "dataitem", "name": "12 KB"}, True), (None, True)],
+    ids=lambda v: (v or {}).get("name", "unread") if not isinstance(v, bool) else "")
+async def test_selected_words_are_let_go_by_a_click_only_where_it_does_nothing_else(drive, monkeypatch, what, clicks_it):  # noqa: F811
+    w, d = drive()
+    w.screen = "after"
+    cover(w, monkeypatch, lambda *a: False)
+    (x, y), _ = ends(w)
+    there = dict(what, rect=[x - 40, y - 10, 80, 20]) if what else None
+    monkeypatch.setattr(w.p, "element_at", lambda px, py, full=False: there if near((px, py), (x, y)) else None)
+    monkeypatch.setattr(w.p, "in_text_selection", lambda px, py: True, raising=False)
+    r = await drag(w, d, (what or {}).get("name") or "words")
+    sent = [s.get("what", s["kind"]) for s in w.shell.sent]
+    if clicks_it:
+        assert r.ok and sent == ["move", "click", "drag"]
+    else:
+        assert (r.ok, r.reason) == (False, drv.SELECTED_ACTS) and sent == ["move"]
+    await d.close()
+
+
+async def test_the_planner_is_told_how_to_go_on():
+    from backend.companion.autopilot.fake_driver import FakeDriver, Screen
+    from backend.companion.autopilot.types import ActResult, Lane
+    from backend.companion.engine import modes
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+
+    from tests.test_click_as_seen import frame, screen as shot
+
+    d = FakeDriver([Screen("s", [], image=frame(shot()), title="App", where="App")], lane=Lane.DESKTOP,
+                   results=[ActResult(ok=False, changed=None, reason=drv.SELECTED_ACTS, ms=1)])
+    plan = ScriptedPlanner(['drag 100,100 300,120 "Read more"\ndone "Selected."\n', 'done "It is a link."\n'])
+    modes.set_consent(Mode.DRIVE, True)
+    try:
+        await Engine(goal="select those words", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
+                     mode=Mode.DRIVE).run()
+    finally:
+        modes.set_consent(Mode.DRIVE, False)
+    assert len(plan.requests) == 2 and "Click plain text" in plan.requests[1].history
+
+
+# -- 108: what is selected, on the Mac ---------------------------------------------------------------------------------------------------------------
 class Text:
     """An element: text 10 points a letter wide, its selection as numbers (a text box) or as places (a web page)."""
 

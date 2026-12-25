@@ -60,6 +60,9 @@ LOOKS_KEPT = 6  # looks whose controls are kept, to know which window a command 
 FOCUS_WAIT_S = 0.6  # Drive: how long the cursor may take to reach the clicked box before one more try
 FOCUS_ELSEWHERE = "focus_in_another_box"
 SCREEN_CHANGED = "screen_changed_there"  # the picture the planner aimed at isn't what is there now
+SELECTED_ACTS = "selected_words_on_a_control"  # a drag would move them, and the click that lets go of them would press it
+# What a click does something to, by its kind. Rows and cells aren't here: the words selected in one are its text.
+_ACTS = {"button", "splitbutton", "link", "checkbox", "radio", "menuitem", "tab", "slider", "header", "combobox"}
 TEXT_NOT_THERE = "text_not_in_the_box"  # typed, then set, and the box still doesn't hold the words
 POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer has
 # Bug 21: where else on a control the same click may go when something covers its middle, and the kinds of control that
@@ -1298,6 +1301,9 @@ class DesktopDriver:
                 hit = False
             if not hit:
                 return ""
+            now = await self._at(P, command.x, command.y)  # the control the words belong to
+            if now.get("kind") in _ACTS and not now.get("editable"):
+                return SELECTED_ACTS  # a link would open: the planner clears the selection itself, where that is safe
             r = await self._sender_click(done, command.x, command.y)()
             if not r.ok:
                 return r.reason  # still selected: a drag would move the text
