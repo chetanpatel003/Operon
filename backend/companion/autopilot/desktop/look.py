@@ -99,6 +99,7 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
     displays = wins.displays
     out: list[dict] = []
     if main is not None:
+        main = {**main, "words": True}  # bug 52: a Mac window's static text too ("only_text" items; Windows lists its own)
         if scope.window.get("web_root"):  # PR F: a browser's page, walked from its web area (BrowserDriver)
             main = {**main, "web_root": True}
         patient = max(PATIENT_S, timeout)
@@ -135,7 +136,7 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
             h = int(w.get("hwnd") or 0)
             if h and h != hwnd and h not in scope.already_open and _same_app(w, main) \
                     and _area(w) < MAIN_SIZED * _area(main):  # another window of its own size is no dialog
-                for c in _tagged(P.snapshot(w, w.get("rect")) or [], f"{scope.app}:dialog"):
+                for c in _tagged(P.snapshot({**w, "words": True}, w.get("rect")) or [], f"{scope.app}:dialog"):
                     c["dialog"], c["in_window"] = c.get("dialog") or "dialog", h
                     out.append(c)
         for w in wins.popups:
@@ -147,7 +148,8 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
         focused = P.focused()
     except Exception:
         focused = None
-    look = Look(controls=shown, windows=ids, front=int(wins.front.get("hwnd") or 0), focused=focused)
+    # words are never what a step acted on or changed: the check judges the controls alone, as before they were read
+    look = Look(controls=[c for c in shown if not c.get("only_text")], windows=ids, front=int(wins.front.get("hwnd") or 0), focused=focused)
     return shown, look, dict(main) if main is not None else {}
 
 

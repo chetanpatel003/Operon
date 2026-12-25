@@ -34,6 +34,7 @@ from ....same_name import program
 from ... import escalate, platform
 from ...platform import front as front_mod
 from .. import errors
+from ..desktop.controls import WindowLook
 from ..desktop.driver import DesktopDriver
 from ..gated import Gate
 from .. import keys as keys_mod
@@ -258,8 +259,8 @@ class BrowserDriver(DesktopDriver):
             # the tab changed without an action of ours
             self._went_away("host_change" if now[2] != self._last[2] else "title_change")
         self._last, self._acted = now, False
-        return Observation(lane=self.lane, controls=tuple(keep), data_text=obs.data_text, title=obs.title, where=url,
-                           window_id=obs.window_id, ts=obs.ts)
+        return WindowLook(lane=self.lane, controls=tuple(keep), data_text=obs.data_text, title=obs.title, where=url,
+                          window_id=obs.window_id, ts=obs.ts, words=tuple(w for w in obs.words if _inside(w.box, area)))
 
     # -- acting ------------------------------------------------------------------------------------------------------
     async def _act(self, command: Command) -> ActResult:

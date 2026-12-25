@@ -72,23 +72,36 @@ def _beside(a, b) -> bool:
     return min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) >= SHARE * min(a[3], b[3]) > 0
 
 
+def _all(obs: Observation) -> tuple:
+    """The controls, and the window's words when the look has them (the Mac: desktop/controls.WindowLook)."""
+    return (*obs.controls, *getattr(obs, "words", ()))
+
+
 def _around(c: Control, obs: Observation, up: int) -> list:
     """The other named controls inside the ancestor `up` levels above `c`; with up 0 (no ancestor holds `c` without its
     twins, or the computer gives a flat list) those with its parent and at its height."""
     path = _path(c)
     inside = path[:-up] if up else path[:-1]
-    return [x for x in obs.controls if x is not c and not x.hidden and _name(x) and _path(x)[:len(inside)] == inside
+    return [x for x in _all(obs) if x is not c and not x.hidden and _name(x) and _path(x)[:len(inside)] == inside
             and (up or _beside(c.box, x.box))]
 
 
-def _own(c: Control, twins: list, obs: Observation) -> tuple[list, int]:
+def _own(c: Control, twins: list, obs: Observation, seen: Optional[dict] = None) -> tuple[list, int]:
     """What tells `c` from its twins: the controls of its nearest ancestor (or line) with a name no twin's has, and how
-    far up that ancestor is. ([], 0) when nothing does."""
+    far up that ancestor is. ([], 0) when nothing does. `seen`: one dict for every twin of a look (each row is read
+    once)."""
+    seen = {} if seen is None else seen
+
+    def around(t: Control, up: int) -> list:
+        if (id(t), up) not in seen:
+            seen[id(t), up] = [(x, _name(x)) for x in _around(t, obs, up)]
+        return seen[id(t), up]
+
     path, others = _path(c), [t for t in twins if t is not c]
     shared = max((_common(path, _path(t)) for t in others), default=len(path))
     for up in [*range(1, len(path) - shared), 0]:  # each ancestor below the one they share, then its line
-        theirs = {_name(x) for t in others for x in _around(t, obs, up)} | {_name(c)}
-        own = [x for x in _around(c, obs, up) if _name(x) not in theirs]
+        theirs = {n for t in others for _x, n in around(t, up)} | {_name(c)}
+        own = [x for x, n in around(c, up) if n not in theirs]
         if own:
             return own, up
     return [], 0
@@ -108,6 +121,21 @@ def row_words(c: Control, obs: Observation) -> list:
     return _own(c, _same(c, obs), obs)[0]
 
 
+def rows(obs: Observation) -> dict[int, list]:
+    """{ref: what its row says that its twins' rows don't} for each control that has twins and a row that tells it."""
+    kinds: dict = {}
+    for c in obs.controls:
+        if not c.hidden and _name(c):
+            kinds.setdefault((c.role, _name(c)), []).append(c)
+    out, seen = {}, {}
+    for same in kinds.values():
+        for c in same if len(same) > 1 else ():
+            own = _own(c, same, obs, seen)[0]
+            if own:
+                out[c.ref] = own
+    return out
+
+
 def _in_its_row(old: Control, planned: Observation, now: Observation) -> Optional[Control]:
     """`old`, one of several alike, on the newer look: the one with all of its row's own names. Rows that kept
     their words and changed only what changes by itself (a count, a time, "2 min ago") are still themselves while there
@@ -121,14 +149,15 @@ def _in_its_row(old: Control, planned: Observation, now: Observation) -> Optiona
     hits = []
     for c in are:
         # beside it only by chance (a sidebar): it stayed where it was and the row moved
-        stayed = {(x.role, _name(x), x.box) for x in now.controls} if not up and c.box != old.box else set()
+        stayed = {(x.role, _name(x), x.box) for x in _all(now)} if not up and c.box != old.box else set()
         names = {_name(x) for x in own if (x.role, _name(x), x.box) not in stayed}
         if names and _says(c, names, now, up):
             hits.append(c)
     if hits or len(was) != len(are):
         return hits[0] if len(hits) == 1 else None
+    seen: dict = {}
     for t, c in zip(was, are):
-        mine, level = _own(t, was, planned)
+        mine, level = _own(t, was, planned, seen)
         names = {_name(x) for x in mine}
         words = {n for n in names if not _TICKING.fullmatch(n)}
         if not (words and _says(c, words, now, level) or t is not old and names and _says(c, names, now, level)):

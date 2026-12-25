@@ -65,10 +65,11 @@ class MacSource:
 
         if window.get("pid"):
             macos.WINDOW_PID[int(window.get("hwnd") or 0)] = int(window["pid"])
-        if window.get("web_root"):  # PR F: a browser page, walked from its web area
+        if window.get("web_root") or window.get("words"):  # PR F: a browser page, walked from its web area; bug 52: its text
             hwnd = int(window.get("hwnd") or 0)
             win = {"hwnd": hwnd, "pid": window.get("pid") or macos.WINDOW_PID.get(hwnd),
-                   "rect": window.get("rect") or macos.WINDOW_RECT.get(hwnd), "popup": False, "web_root": True}
+                   "rect": window.get("rect") or macos.WINDOW_RECT.get(hwnd), "popup": hwnd in macos.POPUP_HWNDS and not window.get("web_root"),
+                   "web_root": bool(window.get("web_root")), "words": bool(window.get("words"))}
             return ax.elements(hwnd, area, timeout=timeout, keep_unnamed=keep_unnamed, win=win)
         return ax.elements(window.get("hwnd") or 0, area, timeout=timeout, keep_unnamed=keep_unnamed)
 

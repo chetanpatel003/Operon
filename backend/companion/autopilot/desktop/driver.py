@@ -179,6 +179,8 @@ class DesktopDriver:
             raw, _look, win = await asyncio.to_thread(gather, self.scope)
         seen: set = set()
         out, by_ref = [], {}
+        text, words = ctl.data_text(str(win.get("title") or ""), raw), tuple(ctl.word(c) for c in raw if c.get("only_text"))
+        raw = [c for c in raw if not c.get("only_text")]  # beside the controls, never among them (bug 52)
         for c in raw:
             ref = self._refs.ref(c, seen)
             by_ref[ref] = c
@@ -195,9 +197,9 @@ class DesktopDriver:
             # H2: the tree gave nothing usable, or the last step's target wasn't in it: the window's picture, once
             image = await asyncio.to_thread(self._screenshot)
         self._last_image = image
-        self._looked = Observation(lane=self.lane, controls=tuple(out), data_text=ctl.data_text(title, raw), title=title,
-                                   where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
-                                   ts=time.time(), image=image)
+        self._looked = ctl.WindowLook(lane=self.lane, controls=tuple(out), data_text=text, title=title,
+                                      where=self.scope.app, window_id=str(self.scope.window.get("hwnd") or "") or None,
+                                      ts=time.time(), image=image, words=words)
         self._raws[self._looked.ts] = by_ref
         while len(self._raws) > LOOKS_KEPT:
             self._raws.pop(next(iter(self._raws)))
@@ -969,7 +971,8 @@ class DesktopDriver:
         P = platform.get()
         for w in words:
             now = await self._at(P, w.box[0] + w.box[2] / 2, w.box[1] + w.box[3] / 2)
-            if " ".join(str(now.get("name") or "").split()).casefold() != " ".join(w.name.split()).casefold():
+            if " ".join(w.name.split()).casefold() not in {" ".join(str(now.get(k) or "").split()).casefold()
+                                                           for k in ("name", "text")}:
                 return False
         return True
 
