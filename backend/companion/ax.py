@@ -420,7 +420,8 @@ def _collect(win: dict, bounds, budget: float, keep_unnamed: bool) -> list[dict]
             if menu is not None:
                 _walk([menu], bounds, budget, True, out, root="menu")
         return out
-    w = _window_for(app, win.get("rect"))
+    # Bug 60: by its title too, as _page finds it, so the controls and the address are the same window's
+    w = _window_for(app, win.get("rect"), macos.WINDOW_TITLE.get(int(win.get("hwnd") or 0), ""))
     # Bug 17: the control with the keyboard is marked in the list. One read a look, of the app's own focus (what a key
     # sent to this app reaches; the system's answer is Oculiz's box while the user types there). None: it can't be read,
     # and nothing is marked; nor when it is no listed control (a page's text, the page itself, another window's).
@@ -1059,7 +1060,9 @@ def _page(pid: int, rect, title: str = "") -> dict | None:
     if win is None:
         return None
     focus = _attr(app, "AXFocusedUIElement")
-    fast = _web_above(focus, _read) if focus is not None else None
+    # the focus of another of the browser's windows says nothing about this one's page (as in _collect)
+    at = _attr(focus, "AXWindow") if focus is not None else None
+    fast = _web_above(focus, _read) if focus is not None and (at is None or _equal(at, win)) else None
     found = walk_page(win, _read)
     web = found["web"] or fast
     if web is None:

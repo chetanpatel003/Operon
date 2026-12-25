@@ -33,6 +33,7 @@ _POPUP_LAYERS = {3, 8, 19, 101, 102}
 # CGWindow number → owning pid, for ax.py (filled whenever windows are listed).
 WINDOW_PID: dict[int, int] = {}
 WINDOW_RECT: dict[int, list[int]] = {}
+WINDOW_TITLE: dict[int, str] = {}  # as the last window list had it (bug 60: which of two same-size windows)
 POPUP_HWNDS: set[int] = set()
 
 
@@ -139,6 +140,7 @@ def parse_windows(infos, own_pids: set[int], bundle_of=lambda pid: "") -> list[d
             num = int(w.get("kCGWindowNumber") or 0)
             WINDOW_PID[num] = pid
             WINDOW_RECT[num] = [x, y, ww, hh]
+            WINDOW_TITLE[num] = title
             bid = bundle_of(pid) or ""
             if apps.for_mac(owner, bid) in apps.OWN:
                 continue  # Oculiz itself, however it was started (F21)
