@@ -295,8 +295,10 @@ def _unplaced(name: str, role: str, scope, live: bool) -> bool:
     from .gate import attach_only, commit_label
 
     n = _clean(name)
-    if not _has_words(n) or of_words(n) or _press(n, role, scope, live, ()):
+    if of_words(n) or _press(n, role, scope, live, ()):
         return False
+    if not _has_words(n):  # an icon, in a task that orders, submits or pays (in one that sends it asks: _press)
+        return n.lower() not in _PAD
     if risky.backs_out(n) or n.lower() in _PAD or attach_only(n):
         return False
     start = _LEAD.sub("", n)

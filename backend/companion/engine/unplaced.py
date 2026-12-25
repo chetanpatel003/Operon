@@ -53,8 +53,10 @@ def around(press, obs: Observation) -> list:
 def question(cmd: Command, press, obs: Observation, task: str) -> str:
     """The DATA of quick.PRESS."""
     how = f" (with the {cmd.key} key)" if cmd.kind == CommandKind.KEY else ""
+    name = _line(press.name, 80)
+    named = f'"{name}"' if name else "(no name)"
     rows = [f"TASK: {_line(task, 300)}", f"APP: {_line(_page(obs.where), 100)}", f"SCREEN: {_line(obs.title, 120)}",
-            f'BUTTON: {_line(press.role, 20) or "button"} "{_line(press.name, 80)}"{how}',
+            f'BUTTON: {_line(press.role, 20) or "button"} {named}{how}',
             "AROUND IT:"]
     return "\n".join(rows + [f'- {_line(c.role, 20)} "{_line(c.name, 60)}"' for c in around(press, obs)])
 
@@ -69,4 +71,7 @@ def page_key(press, obs: Observation) -> Optional[tuple]:
     where = urlsplit(obs.where)._replace(query="").geturl() if "://" in (obs.where or "") else obs.where or ""
     title = " ".join(re.sub(r"[\W\d_]+", " ", _CLOCK.sub(" ", visible(obs.title or ""))).split())
     names = tuple((c.role, _CLOCK.sub("", visible(c.name or ""))) for c in others)
-    return where, title, obs.window_id, press.role, press.name, hash((names, _CLOCK.sub("", obs.data_text or "")))
+    c = press.control  # two icons with no name on one page are two buttons
+    which = tuple(str(p) for p in (c.fingerprint or {}).get("path") or ()) or c.ref if c is not None else None
+    shown = hash((names, _CLOCK.sub("", obs.data_text or "")))
+    return where, title, obs.window_id, press.role, press.name, which, shown
