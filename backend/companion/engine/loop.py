@@ -31,7 +31,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import alike, asked_send, clip, open_doc, orders, refind, surface as surface_mod
+from . import alike, asked_send, clip, closing, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
 from . import instant as instant_mod, modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
 from . import unplaced as unplaced_mod
@@ -984,6 +984,7 @@ class Engine:
                  instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None, direct=None, office=None,
                  forward=None, clock=time.monotonic) -> None:
         self.goal = goal
+        self._closings = closing.Closings()  # bug 156: never more than was asked
         # Bug 9 (live, 24 Dec): "Yeah. Do it for me." after "help me with the Splitwise sync steps on this page" was
         # planned with only its own words, read step 1 out again and acted on nothing. A follow-up that carries its
         # task on brings the task's earlier request, the user's own words, to the planner and the scope (`request`).
@@ -2575,6 +2576,11 @@ class Engine:
             return
         await self._command(cmd, t0)
 
+    def _said(self) -> list[str]:
+        """The user's own words in this task: the request, and what they answered."""
+        mark = "THE USER ANSWERED:"
+        return [self.goal] + [a[len(mark):] for a in self._answers if a.startswith(mark)]
+
     async def _keyboard_box(self) -> Optional[Control]:
         """The box that typing with no box named goes into. After a click on a point, as the planner called it: the
         keyboard may not have moved there yet. Else read fresh, or off a look nothing was done since."""
@@ -2616,6 +2622,10 @@ class Engine:
             self.trace.event("line", ok=False, reason="closes_every_tab")
             self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
                                  "asked to close one thing: close only its tab, or write done if it is already closed.")
+            raise _Replan()
+        if self.mode != Mode.DRY_RUN and (more := self._closings.note(cmd, ctl, self._obs, self._said(), self._stale)):
+            self.trace.event("line", ok=False, reason="closes_more")
+            self._answers.append(more)
             raise _Replan()
         if cmd.kind == CommandKind.TYPE and self.mode != Mode.DRY_RUN:
             wrong = right_box.not_here(cmd, ctl or self._clicked or await self._keyboard_box(), self._obs, self.request,
@@ -3204,8 +3214,8 @@ class Engine:
                     raise _Replan()  # an app this computer can't open by that name: the planner decides
                 if not any(fold(cmd.app) in fold(a) and "ISN'T AN APP" in a for a in self._answers):
                     # Jarvis: no such app here: its website instead (once), never a dead end
-                    self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: use its website instead '
-                                         "(open url), then finish the job there.")
+                    self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: '
+                                         + await self._instead_of(cmd.app))
                     raise _Replan()
             raise _Finish(self._result(FAILED, "I couldn't open that."))
         self._stale = True
@@ -3239,8 +3249,22 @@ class Engine:
         except Exception:
             return
         if new is None:
+            if line := getattr(self.opener, "no_window", ""):  # bug 155: never on in the window that was in front
+                self.trace.event("open", phase="no_window")
+                raise _Finish(self._result(DONE if just_open(self.goal) else FAILED, line))
             return
         await self._use_window(new)
+
+    async def _instead_of(self, app: str) -> str:
+        near = getattr(self.opener, "near", None)
+        try:
+            names = await asyncio.to_thread(near, app) if callable(near) else []
+        except Exception:
+            names = []
+        if not names:
+            return "use its website instead (open url), then finish the job there."
+        return (f"the nearest here: {', '.join(chr(34) + n + chr(34) for n in names)}. Open that one if it is surely what "
+                "the user means, else ask, with these as the choices; its website (open url) only if none is.")
 
     async def _use_window(self, new) -> None:
         """The one way the engine moves to another window's driver: the planner's view and every action (the actor:
@@ -3570,6 +3594,7 @@ class Engine:
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0
+            self._closings.closed(cmd, ctl, self._obs, self._said())
             self._did(cmd, modes.acts(self.mode), describe(cmd, ctl))
         actor_ms = int((time.monotonic() - t2) * 1000)
         # the message still in its box after the send press: nothing went

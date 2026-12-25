@@ -25,12 +25,13 @@ It is the desktop lane's driver bound to one browser window (pid + window id), s
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from typing import Optional
 from urllib.parse import urlsplit
 
 from .... import apps
-from ....same_name import program
+from ....same_name import fold, program
 from ... import escalate, platform
 from ...platform import front as front_mod
 from ...platform.base import Unsure
@@ -75,6 +76,8 @@ def _inside(rect, area) -> bool:
     return ax <= cx <= ax + aw and ay <= cy <= ay + ah
 
 
+LOOK_READS = 3       # one look: at most this many reads until it is of one page, with the task's window in front
+TITLE_WAIT_S = 0.15  # for the window list to catch up with a tab that just changed
 SETTLE_ENOUGH = 12   # a first look with this many controls is a loaded page
 SETTLE_POLL_S = 0.4
 SETTLE_MAX_S = 3.0
@@ -98,6 +101,7 @@ class BrowserDriver(DesktopDriver):
         self.pid = int((window or {}).get("pid") or 0)
         self.bundle = bundle
         self.url_unreadable = False
+        self._odd_title: tuple = ()  # a window title and page title that still differed when read again
         self.gate = Gate(turn, self.host)
         self._page: Optional[dict] = None
         self._last: Optional[tuple] = None   # (front window, title hash, host) at the last look
@@ -139,6 +143,17 @@ class BrowserDriver(DesktopDriver):
 
     def _task_in_front(self) -> bool:
         return self._front_is_mine()
+
+    def _changed_meanwhile(self, window: str, page: Optional[dict]) -> bool:
+        """Bug 156: the look's title comes with the window list, its address from the page, read after. Another page's
+        title means the tab changed between the two (or the window list is behind), so one look would mix two pages: it
+        is read again. A browser whose windows never carry the page's title is read again only once for each page."""
+        own = fold((page or {}).get("title"))
+        pair = (fold(window), own)
+        if not own or not pair[0] or own[:60] in pair[0] or pair == self._odd_title:
+            return False
+        self._odd_title = pair
+        return True
 
     def _user_did(self) -> bool:
         """Did the user click or type since our last action? Before our first one a key says nothing: they are only
@@ -223,14 +238,22 @@ class BrowserDriver(DesktopDriver):
         return obs
 
     async def _observe_once(self, patient: bool = False) -> Observation:
-        for again in (False, True):
+        for again in range(LOOK_READS):
             there = await asyncio.to_thread(self._to_front)  # before reading: a browser's focus is in its front window
             obs = await super().observe(patient=patient)
             if self.closed:
                 return obs
             page = await asyncio.to_thread(platform.get().browser_page, self.scope.window)
+            if again + 1 == LOOK_READS:
+                break
+            if self._changed_meanwhile(obs.title, page):
+                await asyncio.sleep(TITLE_WAIT_S)
+                continue
             if again or self._front_is_mine() or not there or not await asyncio.to_thread(self._to_front):
                 break  # else another window came forward while it read: the task's is back, so read it once more
+        if own := str((page or {}).get("title") or ""):
+            obs = dataclasses.replace(obs, title=own, data_text=own + obs.data_text[len(obs.title):]
+                                      if obs.title and obs.data_text.startswith(obs.title) else obs.data_text)
         self._page = page
         area = (page or {}).get("web_rect")
         url = str((page or {}).get("url") or "")

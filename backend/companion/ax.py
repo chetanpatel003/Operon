@@ -1184,13 +1184,14 @@ def _page(pid: int, rect, title: str = "") -> dict | None:
                 inside = True
                 break
             cur, hops = _attr(cur, "AXParent"), hops + 1
-    return {"url": _url_of(el), "web_rect": a.get("rect"), "focus_in_page": inside, **_focus_of(focus),
+    return {"url": _url_of(el), "title": a.get("AXTitle") or "", "web_rect": a.get("rect"), "focus_in_page": inside,
+            **_focus_of(focus),
             "back": found["back"], "address": found["address"], "nodes": found["seen"]}
 
 
 def browser_page(pid: int, rect=None, timeout: float = PAGE_TIMEOUT_S, title: str = "") -> dict | None:
     """A browser window's page: {url, web_rect, focus_in_page, secure_focus, focus_role, focus_name, back,
-    address, nodes}, or None (no web area readable, or Accessibility isn't allowed). Read only."""
+    address, nodes, title}, or None (no web area readable, or Accessibility isn't allowed). Read only."""
     return _run(lambda: _page(pid, rect, title), timeout)
 
 
