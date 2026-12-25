@@ -578,6 +578,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
 
 
 REBIND_WAIT_S = 1.0  # G1: after an open, the browser's or app's window takes a moment to come to the front
+SETTLE_READS, SETTLE_WAIT_S = 6, 0.4  # bug 80: how often, and how far apart, a page is read until it stops changing
 START_TRIES = 16  # half a second each: how long a video may take to start
 CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its point (logical points)
 
@@ -1060,6 +1061,7 @@ class Engine:
         self._screen_instead = False  # Files handed back a job it has no built-in way to do: done on the screen
         self._asked_in: tuple[str, str] | None = None  # (app, title) in front when the request was made
         self._play_before: tuple[str, dict] | None = None  # (site, what its player showed before Oculiz acted)
+        self._opened_what: list[str] = []  # bug 80: the addresses and apps this task opened, as they were opened
         self._told_only_opened = False  # a done after only opening something was questioned once
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
         self._scrolled = 0  # scrolls that worked
@@ -2868,6 +2870,7 @@ class Engine:
             self._handed_in_row = 0
             self._note_step(cmd, None)
             self._opens += 1  # opening something proves itself; it isn't work on a screen that has to be checked
+            self._opened_what.append((cmd.url if cmd.kind == CommandKind.OPEN_URL else cmd.app) or "")
         self.trace.event("open", kind=cmd.kind.value, named=named, mode=self.mode.value, ok=ok, reason="" if ok else
                          status, open_ms=int((time.monotonic() - t1) * 1000), **({"origin": origin} if origin else {}))
         self.tasks.add_command(what, cmd.kind.value, tasks_mod.DONE if ok else tasks_mod.FAILED, verdict.rule)
@@ -3424,6 +3427,52 @@ class Engine:
                 and not just_open(self.goal) and "?" not in self.goal and not live_question(self.goal)
                 and not just_asked(self.goal))
 
+    async def _settled(self) -> Optional[Observation]:
+        """The window in front once it has stopped changing: two reads in a row the same (free, no model), so a page
+        that is still loading is never judged. A page whose controls can't be read is held to its picture. None when it
+        doesn't settle in SETTLE_READS, shows nothing at all, or can't be read."""
+        last, gate = None, FrameGate()
+        for n in range(SETTLE_READS):
+            if n:
+                await asyncio.sleep(SETTLE_WAIT_S)
+            if self.stopped():
+                return None
+            try:
+                obs = await self.driver.observe()
+            except Exception:
+                return None
+            now = (self._signature(obs), obs.data_text)
+            moved = not obs.controls and obs.image is not None and gate.pick(obs.image) is not None
+            if now == last and not moved and (obs.title or obs.data_text or obs.controls):
+                return obs
+            last = now
+        return None
+
+    async def _nothing_left(self) -> bool:
+        """Bug 80 (live, 25 Dec): "Search for running shoes" opened the results page, and the done was sent back with
+        "nothing was clicked: if the goal still needs doing, do it now", so the planner clicked for nothing. Whether
+        what was opened, or what was on the screen already, is all the request asks for is the decision call's (left),
+        never a word table. Only its clear no ends the task; with no answer the planner looks again, as before."""
+        from .. import commits
+        from ..autopilot.decide import FENCE
+        from ..autopilot.scope import build
+
+        # a request that sends, orders or pays is never finished by looking at something (the chat may well be open)
+        if self.quick is None or commits.task_kinds(build(self.request)):
+            return False
+        obs = await self._settled()
+        if obs is None:
+            return False
+        text = f"REQUEST: {self.goal[:400]}"
+        if self.request != self.goal:
+            text += f"\nEARLIER: {self.earlier[:300]}"
+        text += "\nOPENED: " + (", ".join(x[:150] for x in self._opened_what[-3:]) or "nothing")
+        screen = f"{(obs.title or '')[:150]}\n{(obs.data_text or '')[:450]}".replace(FENCE, "")
+        text += f"\nSCREEN:\n{FENCE}\n{screen}\n{FENCE}"
+        ans = await quick_mod.ask(self.quick, quick_mod.LEFT, text)
+        self.trace.event("quick", question="left", answer=ans.value, by=ans.source, ms=ans.ms)
+        return ans.source == "model" and ans.value is False
+
     async def _should_have_acted(self, words: str) -> bool:
         """The planner ended done having done nothing in this task (no action, nothing opened, nothing done in the
         background, by Files or in a document), in a mode that acts, for a request that asks Oculiz to do it. Whether
@@ -3437,7 +3486,7 @@ class Engine:
             text += f"\nEARLIER: {self.earlier[:400]}"
         ans = await quick_mod.ask(self.quick, quick_mod.DO_IT, text)
         self.trace.event("quick", question="do_it", answer=ans.value, by=ans.source, ms=ans.ms)
-        return ans.source == "model" and ans.value is True
+        return ans.source == "model" and ans.value is True and not await self._nothing_left()
 
     def _wrote_nothing(self, words: str) -> bool:
         """The done line says text was written, and nothing in this task could have put text anywhere: no type or key
@@ -3468,11 +3517,14 @@ class Engine:
             # live, 19 Dec: "open a new word document and write a thank-you note" opened Word, saw a note left there
             # earlier and said "I opened a new document and wrote it". Code knows what this task did: told once
             self._told_only_opened = True
-            self.trace.event("verify", outcome="only_opened")
-            self._answers.append("SO FAR THIS TASK HAS ONLY OPENED SOMETHING: nothing was written, typed, clicked or "
-                                 "changed. Whatever you see was there before this task. If the goal still needs doing, "
-                                 "do it now; if it really was already done, write done saying it was already there.")
-            raise _Replan()
+            if not await self._nothing_left():
+                self.trace.event("verify", outcome="only_opened")
+                self._answers.append("SO FAR THIS TASK HAS ONLY OPENED SOMETHING: nothing was written, typed, clicked "
+                                     "or changed. Whatever you see was there before this task. If the goal still needs "
+                                     "doing, do it now; if what was opened is all it asked for, write done and do "
+                                     "nothing else; if it really was already done, write done saying it was already "
+                                     "there.")
+                raise _Replan()
         if asks_to_open(self.goal) and not self.acted and self.mode != Mode.DRY_RUN and not self._direct_lines \
                 and self._files_acted is None and not self._told_not_opened:
             # live, 19 Dec (round 7): "open my EV deck" with the deck open behind Word was answered "it's already open
