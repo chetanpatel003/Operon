@@ -18,9 +18,9 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from ...same_name import readings, visible
+from ...same_name import readings, visible, words as name_words
 from ..autopilot import keys
-from ..autopilot.scope import said
+from ..autopilot.scope import said, seen
 from ..autopilot.types import Command, CommandKind, Control, Observation
 from . import clip
 
@@ -47,6 +47,23 @@ class Message:
 
 def _fold(s: str) -> str:
     return " ".join(re.findall(r"\w+", visible(s).casefold()))
+
+
+def _spelt(s: str) -> str:
+    """_fold() with the vowel signs of other scripts, which are no \\w: it reads "रमेश" and "रमा" as "रम श" and "रम"
+    (bug 140). The same as _fold() for Latin names. A yes needs both readings to agree, a doubt needs only one."""
+    out = []
+    for part in visible(s).casefold().split():
+        ws = name_words(part)
+        out.append(_fold(part) if "".join(ws).isascii() else " ".join(ws))
+    return " ".join(w for w in out if w)
+
+
+_READINGS = (_fold, _spelt)
+
+
+def _same(a: str, b: str) -> bool:
+    return all(f(a) == f(b) for f in _READINGS)
 
 
 @dataclass(frozen=True)
@@ -131,8 +148,10 @@ def to_someone(name: str, words: str, obs: Optional[Observation]) -> bool:
     m = _AFTER_WORD.match(visible(name or ""))
     if m is None or m.group("who")[0].islower():
         return False
-    seen = [obs.title or ""] + [c.name or "" for c in obs.controls if (c.role or "").lower() == "heading"] if obs else []
-    return any(named_in(t, m.group("who"), m.group(0).strip()) for t in (words or "", *seen))
+    heads = [c.name or "" for c in obs.controls if (c.role or "").lower() == "heading"] if obs else []
+    shown = [obs.title or "", *heads] if obs else []
+    # by either reading: a yes here means the card asks
+    return any(_named(t, m.group("who"), m.group(0).strip(), f) for t in (words or "", *shown) for f in _READINGS)
 
 
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:
@@ -157,7 +176,8 @@ def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:
     hits = [c for c in obs.controls if same(c)]
     # the typed words stand in it (a link pasted first, live 23 Dec, makes it hold more: the card shows all of it);
     # a box that can't be read back (value None) is taken by its place, and the card names only what is known
-    return hits[0] if len(hits) == 1 and (hits[0].value is None or _fold(typed.text) in _fold(str(hits[0].value))) else None
+    return hits[0] if len(hits) == 1 and (hits[0].value is None or all(
+        f(typed.text) in f(str(hits[0].value)) for f in _READINGS)) else None
 
 
 def _focused(obs: Observation) -> Optional[Control]:
@@ -223,8 +243,9 @@ HEADER_H = 45  # the chat's own header: names this far below the top of its side
 
 
 def _is(row: str, name: str) -> bool:
-    """A list row is this person's: rows carry the time and the last message after the name."""
-    return row == name or row.startswith(name + " ")
+    """A list row is this person's: rows carry the time and the last message after the name. A name with no letters
+    ("❤️") is nobody's."""
+    return bool(_fold(name)) and all((f(row) + " ").startswith(f(name) + " ") for f in _READINGS)
 
 
 def _header(obs: Observation, box: Control, offered: frozenset) -> str:
@@ -235,8 +256,10 @@ def _header(obs: Observation, box: Control, offered: frozenset) -> str:
     side = [c for c in obs.controls if c.box and c.box[0] >= box.box[0] - 150 and c.box[1] < box.box[1]
             and (c.name or "").strip() and not _WINDOW_BUTTON.match(c.name)]
     top = min((c.box[1] for c in side), default=0)
-    hits = {_fold(c.name): c.name.strip() for c in side if c.box[1] <= top + HEADER_H and _fold(c.name)
-            and any(_is(row, _fold(c.name)) for row in offered)}
+    # a second person whose rows only _spelt() tells apart doesn't make the header known: the card asks, as before
+    offered = frozenset(row for row in offered if len(_fold(row).split(" ")[0]) > 2)
+    hits = {_spelt(c.name): c.name.strip() for c in side if c.box[1] <= top + HEADER_H
+            and any(_is(row, c.name) for row in offered)}
     return next(iter(hits.values())) if len(hits) == 1 else ""
 
 
@@ -256,10 +279,14 @@ def peer(obs: Observation, box: Control, offered: frozenset = frozenset()) -> st
 def named_in(words: str, person: str, text: str) -> bool:
     """The user's words name this person: the whole name, or its first word ("chetan" for "Chetan Patel"); a word that
     is only part of the message itself doesn't count."""
+    return all(_named(words, person, text, f) for f in _READINGS)
+
+
+def _named(words: str, person: str, text: str, f) -> bool:
     rest = re.sub(re.escape(text), " ", words, count=1, flags=re.I) if text else words
-    full = _fold(person)
+    full, within = f(person), said if f is _spelt else seen
     first = full.split(" ")[0] if full else ""
-    return bool(first) and first not in _NOT_A_NAME and len(first) > 1 and (said(full, rest) or said(first, rest))
+    return bool(first) and first not in _NOT_A_NAME and len(first) > 1 and (within(full, rest) or within(first, rest))
 
 
 def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optional[Typed],
@@ -283,7 +310,7 @@ def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optio
         return None
     to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
     if _words(box):
-        return Message(_words(box), to, own=_fold(_words(box)) == _fold(typed.text) and not pasted)
+        return Message(_words(box), to, own=_same(_words(box), typed.text) and not pasted)
     return Message(typed.text, to, pasted=pasted, own=False)
 
 
@@ -295,11 +322,11 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
         return False  # part of it can't be read back, or Oculiz didn't type it: the user sees the card
     if not msg.to or not said(msg.text, words) or not named_in(words, msg.to, msg.text):
         return False
-    first = _fold(msg.to).split(" ")[0]
     if len(_fold(msg.to).split()) > 1 and _GROUP.search(_fold(msg.to)) and not said(_fold(msg.to), words):
         return False  # "Chetan's birthday": a group with the name in it, not the person
-    rivals = {p for p in people if p.split(" ")[0] == first and not _is(p, _fold(msg.to))}
-    return not rivals or said(_fold(msg.to), words)
+    rivals = {p for p in people if not _is(p, msg.to)
+              and any(f(p).split(" ")[0] == f(msg.to).split(" ")[0] for f in _READINGS)}
+    return not rivals or all(said(f(msg.to), words) for f in _READINGS)
 
 
 def card(msg: Message) -> str:
@@ -324,10 +351,10 @@ def people(obs: Observation, words: str) -> set:
         if (c.role or "").lower() not in _ROWS:
             continue
         for row in readings(c.name):  # a second person by either reading is a second person
-            name = _fold(re.sub(r"^\d+\s+unread\s+messages?\s+", "", row, flags=re.I))
-            first = name.split(" ")[0] if name else ""
-            if len(first) > 2 and first not in _NOT_A_NAME and said(first, words):
-                out.add(" ".join(name.split()[:8]))
+            name = re.sub(r"^\d+\s+unread\s+messages?\s+", "", row, flags=re.I)
+            for first in {f(name).split(" ")[0] for f in _READINGS}:
+                if len(first) > 2 and first not in _NOT_A_NAME and seen(first, words):
+                    out.add(" ".join(_spelt(name).split()[:8]))
     return out
 
 
@@ -364,7 +391,7 @@ def opened_chat(ctl: Optional[Control], words: str) -> str:
     if ctl is None or (ctl.role or "").lower() not in _ROWS:
         return ""
     name = _ROW_TIME.sub("", " ".join((ctl.name or "").split())).strip(" ,:")
-    return name if name and said(_fold(name), words) else ""
+    return name if name and seen(_fold(name), words) else ""  # the card names the open chat
 
 
 def send_card(obs: Observation, label: str, text: str = "", pasted: bool = False, chat: str = "") -> str:
