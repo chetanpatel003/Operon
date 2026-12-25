@@ -46,17 +46,10 @@ def nth(task, n: int) -> str:
 # Bug 139: which one item the user's own words name or point at.
 _IT_OBJECT = re.compile(r"\b(?:it|that|this one|that one)\b"
                         r"(?=\s*(?:$|[,.!?]|(?:too|also|as well|now|please|to|into)\b))|\b(?:isko|ise|usko)\b", re.I)
-_EXCEPT = re.compile(r"\b(?:not|never|without|except|excluding|but|keep|leave|skip|spare|besides|unless|instead|"
-                     r"other than|apart from|dont|nahi|nahin|mat|chhod\w*|bina|siva|sivay|siwa)\b|n['’]t\b", re.I)
 _FILE_NAME = re.compile(r"[^\s*?\"'/\\]*[^\s*?\"'/\\.][^\s*?\"'/\\]*\.[a-z0-9]{1,5}\b", re.I)
 _PLACE_BEFORE = re.compile(r"\b(?:to|into|in|inside|under|from|as|on)\s+(?:my\s+|the\s+)?[\"']?$", re.I)
 _SEVERAL = re.compile(r"\s*(?:\d+|two|three|four|five|few|[a-z]{3,}s)\b", re.I)  # "the last images": not one row
 _STEM_MIN = 3
-
-
-def excepts(text: str) -> bool:
-    """The words leave something out or forbid ("everything but the images", "don't trash todo.txt")."""
-    return bool(_EXCEPT.search(text or ""))
 
 
 def _says(name: str, text: str) -> re.Match | None:

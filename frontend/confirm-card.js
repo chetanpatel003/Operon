@@ -35,13 +35,21 @@
       // Phase 7 (d): the batch, grouped by destination; phase 9: what an automation may do. Written by code, set as text.
       const list = doc.createElement("div");
       list.className = "cc-plan";
-      ev.lines.slice(0, ev.kind === "engine_plan" ? 16 : 8).forEach((line) => {
+      // Every file a yes covers is shown (bug 144); a batch is 50 at most, and the list scrolls.
+      ev.lines.slice(0, ev.kind === "engine_plan" ? 16 : ev.off_kind ? 60 : 8).forEach((line) => {
         const row = doc.createElement("div");
         row.className = "cc-plan-line";
         row.textContent = String(line || "").slice(0, 120);
         list.appendChild(row);
       });
       el.appendChild(list);
+      if (Array.isArray(ev.files) && ev.files.length) {
+        const names = doc.createElement("div");
+        names.className = "cc-files";
+        const label = ev.off_kind ? "Also changing: " : "Files: ";
+        names.textContent = label + ev.files.map((n) => String(n || "")).join(", ");
+        el.appendChild(names);
+      }
       if (ev.script) {
         // Phase 7.2 (e): the model's script as written, behind a toggle. Set as text, never run.
         const pre = doc.createElement("pre");

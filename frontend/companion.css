@@ -549,6 +549,8 @@ body.menu-open #bubble .pills { opacity: 0; pointer-events: none; }
 .confirm-card .cc-summary { font-weight: 600; word-break: break-word; }
 .confirm-card .cc-source { margin-top: 6px; color: #ffcf6b; font-size: 13px; }
 .confirm-card .cc-plan { margin-top: 6px; font-size: 13px; line-height: 1.4; }
+.confirm-card .cc-plan, .confirm-card .cc-files { max-height: 180px; overflow-y: auto; }
+.confirm-card .cc-files { margin-top: 6px; font-size: 12px; opacity: 0.9; word-break: break-word; }
 .confirm-card .cc-plan-line::before { content: "• "; opacity: .7; }
 .confirm-card .cc-script-toggle { margin-top: 6px; background: none; border: 0; padding: 0; color: inherit;
   opacity: .75; font-size: 12px; text-decoration: underline; cursor: pointer; }
