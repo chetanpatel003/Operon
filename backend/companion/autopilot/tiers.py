@@ -24,12 +24,12 @@ name, shortened and cleaned). Nothing in this file calls a model, a driver or th
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 from urllib.parse import urlsplit
 
 from .. import gate
-from ...same_name import either, readings
+from ...same_name import either, in_words, readings, visible
 from . import as_seen, errors
 from .keys import unfamiliar
 from .scope import host_of, TaskScope, said, site_of
@@ -495,8 +495,9 @@ def check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Opt
         # Bug 106: what it does depends on the app. Here it asks; the engine has its own check instead (a quick AI call)
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, f"Press {command.key} in {_where(obs)}?", v.source)
     press = unplaced(command, obs, scope)
-    if press is not None:
-        # Bug 122: the same here: this one asks, the engine has its quick check (engine/unplaced.py)
+    if press is not None and in_words(press.name):
+        # Bug 122: the same here: this one asks, the engine has its quick check (engine/unplaced.py). An icon nothing
+        # names doesn't ask here (the user, 23 Dec: no needless cards; a shop is full of them), only in the engine
         return Verdict(Tier.ASK, False, errors.NEEDS_CONFIRM, unplaced_card(press, _where(obs)), v.source)
     if v.tier != Tier.ASK:
         return v
@@ -590,11 +591,33 @@ def unplaced(command: Command, obs: Observation, scope: TaskScope) -> Optional[P
     p = pressed(command, obs)
     if p is None or commits.ai_screen(obs):
         return None
-    return p if commits.unplaced(p.name, p.role, scope, live=commits.live_session(obs)) else None
+    live = commits.live_session(obs)
+    fact = _known_by(p.control, obs) if p.control is not None and not in_words(p.name) else ""
+    if fact:  # judged by it, and a fact that commits is checked too: it isn't the button's own name
+        p = replace(p, name=fact)
+        if commits.of_press(fact, p.role, scope, live=live):
+            return p
+    return p if commits.unplaced(p.name, p.role, scope, live=live) else None
+
+
+def _known_by(c: Control, obs: Observation) -> str:
+    """Bug 126: what the look says a button with no words is: a text inside it, else the name of the group it is in
+    ("group:Close"). Its description, help and identifier are its name already (platform's reading)."""
+    if c.box:
+        x, y, w, h = c.box
+        inside = [o.name for o in obs.controls if o is not c and o.box and in_words(o.name or "")
+                  and x <= o.box[0] and y <= o.box[1] and o.box[0] + o.box[2] <= x + w and o.box[1] + o.box[3] <= y + h]
+        if inside:
+            return " ".join(inside)
+    above = [str(p) for p in (c.fingerprint or {}).get("path") or ()][:-1]
+    _role, _sep, group = above[-1].partition(":") if above else ("", "", "")
+    return group if in_words(group) else ""
 
 
 def unplaced_card(press: Press, where: str) -> str:
-    return f'Press "{" ".join(press.name.split())[:60]}" in {where}? It may send, submit or order something.'
+    name = " ".join(visible(press.name).split())[:60]
+    what = f'"{name}"' if name else "a button with no name"
+    return f"Press {what} in {where}? It may send, submit or order something."
 
 
 def _check(command: Command, obs: Observation, scope: TaskScope, *, min_tier: Optional[Tier] = None,

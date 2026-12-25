@@ -204,7 +204,8 @@ _PROMPTS = {
     PRESS: 'Would pressing BUTTON, by itself, on this SCREEN send or publish something to other people, submit a form, '
            'place an order or pay? Its name can be in any language. A button that opens, picks, searches, attaches, '
            'goes back or only moves on to a later step does not; the button of the last step does. Judge this one '
-           'press, not the TASK, by its name and what is AROUND IT. When you cannot tell, answer true. '
+           'press, not the TASK, by its name and what is AROUND IT. One with no name is an icon: go by what is around '
+           'it and whether a form or an order is finished here. When you cannot tell, answer true. '
            'Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
