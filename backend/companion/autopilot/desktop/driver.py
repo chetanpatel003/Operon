@@ -100,6 +100,8 @@ class DesktopDriver:
     lane = Lane.DESKTOP
     gates_keys = True  # a key is judged by this driver's own gate, with the focus read as it is pressed (bug 71)
 
+    page_unread = ""  # bug 61: a browser's window worked in as an app: why its page couldn't be read (turn.page_unread)
+
     def __init__(self, turn, window: dict, host=None, profile: str = PROFILE_NAME,
                  limits: TaskLimits = TaskLimits(), watch: bool = True, poll: bool = True,
                  clock=time.monotonic, sleep=asyncio.sleep) -> None:

@@ -856,6 +856,31 @@ def mistake_note(rule: str, obs: Optional[Observation]) -> str:
             "over 40 characters). Do it another way.")
 
 
+def as_app(driver) -> dict:
+    """Bug 61, for the trace: a browser is worked in as an app because its page couldn't be read, and why (a code)."""
+    why = str(getattr(driver, "page_unread", "") or "")
+    return {"page_unread": why} if why else {}
+
+
+def off_window_note(cmd: Command, window: dict, app: str) -> str:
+    """Bug 59: why a command didn't reach the task's window, with nothing seen in the way, in the terms of what the
+    command aimed at: a point, a control, or (a key, typing at the cursor, a plain scroll) only the app in front."""
+    ours = " ".join(str(app or "").replace('"', "'").split())[:40] or "the app you are working in"
+    front = f"open app {ours} first. " if app else "open that app first. "
+    points = [(x, y) for x, y in ((cmd.x, cmd.y), (cmd.x2, cmd.y2)) if x is not None and y is not None]
+    if points:
+        x0, y0, w, h = (window or {}).get("rect") or (0, 0, 0, 0)
+        if any(not (x0 <= x < x0 + w and y0 <= y < y0 + h) for x, y in points):
+            # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
+            return ("that point is outside the window you are working in now; another app's window can't be clicked "
+                    "from here: to use it, open app it first. ")
+        return f"{ours} couldn't be brought in front at that point, so nothing was done there: {front}"
+    if cmd.ref is not None:
+        return ("that control is outside the window you are working in now, or that window isn't in front: scroll to "
+                f"it, or {front}")
+    return f"{ours} isn't in front, so nothing was sent to it: {front}"
+
+
 def on_screen(cmd: Command, obs: Optional[Observation], seen=None) -> Command:
     """The planner answers in the PICTURE's pixels; the drivers, the gate and the overlay work in logical screen
     points. Live, 18 Dec: the engine passed pixels on as points, so on the right-hand monitor (its windows start at
@@ -1152,7 +1177,8 @@ class Engine:
     # -- run -------------------------------------------------------------------------------------------------------
 
     async def run(self) -> EngineResult:
-        self.trace.event("start", mode=self.mode.value, goal_len=len(self.request), carried=bool(self.request != self.goal))
+        self.trace.event("start", mode=self.mode.value, goal_len=len(self.request),
+                         carried=bool(self.request != self.goal), **as_app(self.driver))
         try:
             res = await self._run()
         except _Finish as f:
@@ -2092,6 +2118,11 @@ class Engine:
             self._in_the_way(self.looks)
         return obs
 
+    def _window_and_app(self) -> tuple:
+        """The task's window and its app's name, as the driver has them ({}, "" when it doesn't say)."""
+        scope = getattr(self.driver, "scope", None)
+        return getattr(scope, "window", None) or {}, str(getattr(scope, "app", "") or "")
+
     def _in_the_way(self, told_at: int) -> str:
         """Another app's window is over the task's (the driver's `covered`): the line for the planner, "" when there is
         none. Live, 23 Dec (eng-eec129307c): a call window over Chrome refused every click and key for 96 s and nobody
@@ -2905,7 +2936,8 @@ class Engine:
         self.no_window_line = str(getattr(new, "line", "") or "")
         win = getattr(getattr(new, "scope", None), "window", None) or {}
         self.trace.event("rebind", no_window=self.no_window, app=str(win.get("process") or win.get("app") or "")[:40],
-                         hwnd=int(win.get("hwnd") or 0))  # which window, never its title (private)
+                         hwnd=int(win.get("hwnd") or 0),  # which window, never its title (private)
+                         **as_app(new))
         if old is not new:
             try:
                 await old.close()
@@ -3290,10 +3322,7 @@ class Engine:
                                  + (f'what is really at that point is "{there}", which you did not mean. ' if there else
                                     "nothing that takes text has the cursor: click into the place to write first. "
                                     if res.reason == "no_cursor_in_a_text_place" else
-                                    # live, 23 Dec (round 8): from WhatsApp, five clicks at Edge's address bar
-                                    "that point is outside the window you are working in now; another app's window "
-                                    "can't be clicked from here: to use it, open app it first. "
-                                    if res.reason == "off_window" else
+                                    off_window_note(cmd, *self._window_and_app()) if res.reason == "off_window" else
                                     "the screen at that point changed after your PICTURE was taken, so nothing was "
                                     "clicked: aim at what the new PICTURE shows. "
                                     if res.reason == "screen_changed_there" else "")

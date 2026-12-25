@@ -54,13 +54,21 @@ SITE_TITLE_NAMES = {"mail.google.com": ("gmail",), "docs.google.com": ("google d
 _GENERIC_LABELS = {"www", "m", "com", "co", "in", "org", "net", "io", "app", "web", "uk", "us", "edu", "gov"}
 
 
-def page_readable(P, window: dict) -> bool:
-    """W1: can this browser window's page address be read (macOS Accessibility today; not on Windows yet)?"""
+def page_unread(P, window: dict) -> str:
+    """W1: why this browser window's page address can't be read ("" when it can: macOS Accessibility today, not on
+    Windows yet). A code for the trace, never the address."""
     try:
         pg = P.browser_page(window)
     except Exception:
-        pg = None
-    return bool(pg) and str((pg or {}).get("url") or "").lower().startswith(("http://", "https://"))
+        return "read_failed"
+    if not pg:
+        return "no_page"
+    url = str(pg.get("url") or "").lower()
+    return "" if url.startswith(("http://", "https://")) else "not_a_web_page" if url else "no_address"
+
+
+def page_readable(P, window: dict) -> bool:
+    return not page_unread(P, window)
 
 
 def site_names(host: str) -> tuple:
@@ -135,7 +143,8 @@ async def _your_screen_driver(turn, host=None):
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     if bdriver.supported(bundle):
         P = platform.get()
-        if not page_readable(P, front):
+        unread = page_unread(P, front)
+        if unread:
             # W1 (Shahbaz's Windows run: Gmail in Edge): the page address can't be read (Windows today), so the
             # window in front runs as an app (its UIA/AX tree; H0's screenshot where the tree gives nothing), never
             # another tab. A site the words name must plausibly be that window (its title says so); else ask.
@@ -144,7 +153,9 @@ async def _your_screen_driver(turn, host=None):
                 names = site_names(want)
                 turn.screen_line = BRING_FRONT_LINE.format(site=(names[0].strip(" /").title() if names else want))
                 return None
-            return DesktopDriver(turn, dict(front))
+            d = DesktopDriver(turn, dict(front))
+            d.page_unread = unread
+            return d
         if web:
             # the task's site was opened (or tried) and its tab isn't the one in front: never another tab of the
             # user's; say what to do
@@ -391,6 +402,8 @@ def _browser_rec(turn, lane, driver) -> None:
         rec_b.pop("miss", None)
     kind = "none" if driver is None else "browser" if getattr(driver, "bundle", "") else "app"
     rec_b.update({"mode": kind, "bundle": getattr(driver, "bundle", "") if driver is not None else ""})
+    if getattr(driver, "page_unread", ""):  # bug 61: a browser worked in as an app, and why
+        rec_b["page_unread"] = driver.page_unread
 
 
 async def run(turn, host) -> Optional[TaskResult]:
