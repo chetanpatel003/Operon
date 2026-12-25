@@ -14,6 +14,7 @@ page, a screen or the model wrote ever adds to it (the F117 rule). Immutable: ev
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
@@ -69,7 +70,17 @@ def _fold(s: str) -> str:
 
 
 def said(value: str, text: str) -> bool:
-    """`value` appears in `text` as whole words (casefolded, spaces collapsed): "1" is not in "20th"."""
+    """The user's words hold `value`, as seen() finds it, and by whole words in every script too: a vowel sign is part
+    of its word, so "राम" is not in "रामा" (bug 142). An invisible mark between words stays a gap, as in seen()."""
+    if not seen(value, text):
+        return False
+    v, t = (name_words("".join(" " if unicodedata.category(c) == "Cf" else c for c in s)) for s in (value, text))
+    return "".join(v).isascii() or any(t[i:i + len(v)] == v for i in range(len(t)))
+
+
+def seen(value: str, text: str) -> bool:
+    """`value` appears in `text` as whole words (casefolded, spaces collapsed): "1" is not in "20th". The wider reading,
+    for where a match makes Oculiz ask (words that came from the page); what the user said is said()."""
     v, t = _fold(value), _fold(text)
     if not v:
         return False

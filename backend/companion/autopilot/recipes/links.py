@@ -13,6 +13,7 @@ from datetime import date
 from typing import Optional
 from urllib.parse import parse_qs, quote_plus, urlsplit
 
+from ....same_name import words
 from .. import errors
 from ..types import Source
 from . import dates, places
@@ -65,8 +66,9 @@ class LinkCheck:
     card_text: str = ""  # worded by code, names the source and the site (host only)
 
 
-def _words(s: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", (s or "").lower())
+def _said(q: str, user_text: str) -> bool:
+    """Every word of the search is the user's, in any script (bug 141); one with no words ("❤️") is said as it is."""
+    return set(words(q)) <= set(words(user_text)) if words(q) else q in (user_text or "")
 
 
 def _user_link(source=Source.USER) -> LinkCheck:
@@ -108,7 +110,7 @@ def check_link(url: str, user_text: str, today: date, came_from: Source = Source
     param = _SEARCH_PARAM.get(host)
     if param:
         q = (parse_qs(parts.query).get(param) or [""])[0]
-        if q and set(_words(q)) <= set(_words(user_text)) and len(q) <= MAX_QUERY:
+        if q and _said(q, user_text) and len(q) <= MAX_QUERY:
             return _user_link()
         return _page_link(url, Source.PAGE)
     return _page_link(url, Source.PAGE)

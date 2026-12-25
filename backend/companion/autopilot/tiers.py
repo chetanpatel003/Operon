@@ -32,7 +32,7 @@ from .. import gate
 from ...same_name import either, readings
 from . import as_seen, errors
 from .keys import unfamiliar
-from .scope import host_of, TaskScope, said, site_of
+from .scope import host_of, TaskScope, said, seen, site_of
 from .types import Command, CommandKind, Control, Lane, Observation, Source, Tier, Verdict
 
 # -- roles and states (the lanes map their own onto these) -------------------------------------------------------
@@ -294,7 +294,7 @@ def _typing_findings(cmd: Command, c: Control, obs: Observation, scope: TaskScop
     if scope.value_is_users(cmd.text, f"{c.name or ''} {c.value or ''}"):  # F256: the same day counts
         return [_F(Tier.CHANGE, "")]
     src = _source_of(obs)
-    if said(cmd.text, obs.data_text):
+    if seen(cmd.text, obs.data_text):
         out.append(_F(Tier.ASK, errors.FROM_PAGE,
                       f"That text came from {_where(obs)}, not from you.", src))
         return out
@@ -321,7 +321,7 @@ def _url_findings(cmd: Command, obs: Observation, scope: TaskScope, visited: fro
         out.append(_F(Tier.ASK, errors.NEW_DOMAIN, line))
         if said(url, scope.request) or said(host, scope.request):
             out = []  # the user typed it themselves
-    if host and said(host, obs.data_text) and not said(host, scope.request) and not scope.has_site(url):
+    if host and seen(host, obs.data_text) and not said(host, scope.request) and not scope.has_site(url):
         out.append(_F(Tier.ASK, errors.FROM_PAGE, f"The link came from {_where(obs)}, not from you.", _source_of(obs)))
     if _DOWNLOAD_EXT.search(urlsplit(url).path or ""):
         out.append(_F(Tier.ASK, errors.DOWNLOAD, "That link downloads a file."))
@@ -695,7 +695,7 @@ def _check_read(command: Command, as_came: Observation, obs: Observation, label:
         base = Tier.READ
         if not scope.names_app(command.app):
             src = _source_of(obs)
-            if said(command.app, obs.data_text):
+            if seen(command.app, obs.data_text):
                 finds.append(_F(Tier.ASK, errors.FROM_PAGE, f"The app name came from {_where(obs)}, not from you.", src))
             else:
                 finds.append(_F(Tier.ASK, errors.OUT_OF_SCOPE, "That app isn't one you asked for."))
