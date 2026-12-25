@@ -6,6 +6,7 @@
     do_it      does the request ask Oculiz to carry it out itself, not only to tell or show? -> bool
     left       does the request still need something, with what was opened and what is on the screen? -> bool
     commits    does this key reach other people, spend money, or do what can't be undone? -> bool
+    orders     would Enter in this box place an order or pay? -> bool
 
 Every question has a timeout. A decider that fails or times out falls back to the offline check (no model, no network);
 a decider that answers nonsense (no answer, out of range) gives no answer at all, and the caller treats that the safe
@@ -25,8 +26,8 @@ from typing import Any, Optional, Protocol, Sequence
 from . import risky
 
 FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
-COMMITS, SHORTCUT, PRESS, LEFT, KIND = "commits", "shortcut", "press", "left", "kind"
-QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND)
+COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS = "commits", "shortcut", "press", "left", "kind", "orders"
+QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS)
 KINDS = ("send", "submit", "order", "pay", "none")  # what a request asks for in the end (kind)
 DEFAULT_TIMEOUT_S = 2.5
 
@@ -89,9 +90,9 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
-        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND):
+        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS):
             # no word table judges it: with no model there is no answer, and the caller lets the done stand (do_it),
-            # asks the user (commits, shortcut, press, kind) or has the planner look again (left)
+            # asks the user (commits, shortcut, press, kind, orders) or has the planner look again (left)
             raise Malformed("needs the model")
         raise Malformed("unknown question")
 
@@ -185,6 +186,10 @@ _PROMPTS = {
              'message, a comment, a post, an email, a form sent in), spend money, or do something that cannot be undone? '
              'A search, a filter, an address, a question to an AI assistant, a note or a draft does not. When you cannot '
              'tell, answer true. Answer JSON {"answer": true|false}.',
+    ORDERS: 'The cursor is in FIELD, on this SCREEN. Would pressing KEY there, now, place an order, book, or pay? In a '
+            'form it presses the form\'s own button. Going on to a later step, applying a code, changing a quantity, '
+            'saving an address, signing in, filtering or searching does not order or pay; the last step of a checkout '
+            'does. Names can be in any language. When you cannot tell, answer true. Answer JSON {"answer": true|false}.',
     SHORTCUT: 'In this APP, on this SCREEN, does the keyboard shortcut KEY send or publish something to other people, '
               'submit a form, place an order, pay, or end a call or meeting? Shortcuts that open, close, move, show, '
               'format, select, save or delete do not. A shortcut the APP does not have does nothing: answer false. '

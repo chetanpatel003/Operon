@@ -31,7 +31,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, clip, open_doc, refind, surface as surface_mod
+from . import asked_send, clip, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, routines as routines_mod, tasks as tasks_mod, unplaced as unplaced_mod
 from .frames import FrameGate
@@ -1029,6 +1029,8 @@ class Engine:
         self._shown_line = ""
         self._typed: Optional[asked_send.Typed] = None  # the last thing typed, until anything else is done
         self._committed: set = set()  # commits pressed in this task (approvals.key_of): a second press says so
+        self._order_went: Optional[tuple] = None  # where Enter last went on the user's yes to an order (orders.place)
+        self._order_place: Optional[tuple] = None  # the same, for the press being judged
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
@@ -2547,7 +2549,10 @@ class Engine:
                                                          "submit or order something.")
             elif kind and kind != "none":  # judged again, as a task whose own words say it
                 verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
-        if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
+        order = await self._may_order(cmd, use_model) if verdict.action == ALLOW and verdict.rule != "search_enter" else None
+        if order is not None:
+            verdict = order  # judged: no other check on this press
+        elif verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
         elif verdict.action == ALLOW and use_model and cmd.kind == CommandKind.KEY and keys_mod.unfamiliar(cmd.key) \
@@ -2683,12 +2688,63 @@ class Engine:
         out = await self._reaches_nobody(cmd, name, page)
         return commits._shown(name) if out else ""
 
+    async def _may_order(self, cmd: Command, use_model: bool) -> Optional[Verdict]:
+        """Bug 130: Enter in a form's own box ("City", a coupon), in a task that orders or pays or beside a button that
+        does: the quick check says whether it places the order. Its no is for this one press; a yes or no answer asks.
+        With no check to ask (an instant command), only such a button on the screen asks. None: not this rule's."""
+        from .. import commits
+
+        if cmd.kind != CommandKind.KEY or cmd.key not in commits.SEND_KEYS or not modes.acts(self.mode) \
+                or asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
+                or commits.looks_like_address(self._last_insert):
+            return None  # words of the AI's own are judged as a whole (_keeps_to_itself); a web address goes there
+        read, typed = getattr(self.driver, "typing_in", None), self._typed
+        at = await read() if callable(read) else None
+        if at is not None:
+            if not at["box"] and not at["secure"]:
+                return None  # a button: its own words judge it
+            name, page = orders.PRIVATE if at["secure"] else at["name"], at["page"]
+        else:
+            on = None if self._stale else next((c for c in self._obs.controls if "focused" in c.state), None)
+            if on is not None and on.role.lower() not in commits._TEXT_BOXES | commits._SEARCH_ROLES:
+                return None  # a button has the keyboard, as above
+            box = typed.ctl if typed is not None else asked_send.cursor_box(self._obs) if on is not None else None
+            name, page = (orders.PRIVATE if box.secure else box.name or "") if box is not None else "", ""
+        if not commits.ordinary_box(name, page or self._obs.where or "") or commits.ai_screen(self._obs):
+            return None
+        obs = self._obs
+        if self._stale:  # a step ran since: the page may be another one
+            try:
+                obs = await self.driver.observe()
+            except Exception:
+                pass
+        buttons = commits.order_buttons(obs)
+        if commits.writes_email(obs) or not buttons and commits.PAY not in commits.task_kinds(self.safety.scope(self.request)):
+            return None
+        place, doubt = orders.place(name, page, obs), Verdict(CONFIRM, orders.RULE, orders.doubt_card(cmd.key, name))
+        self._order_place = place
+        if place == self._order_went:
+            # an order's Enter went there and the page is still the same: never again without a yes (bug 63)
+            return dataclasses.replace(doubt, card="This was already pressed once and may have gone through. " + doubt.card)
+        if not use_model or self.quick is None:
+            return doubt if buttons else None
+        ans = await quick_mod.ask(self.quick, quick_mod.ORDERS, orders.question(cmd.key, name, page, obs, self.goal))
+        out = ans.value if ans.source == "model" else None
+        self.trace.event("quick", question="orders", answer=out, by=ans.source, ms=ans.ms, button=bool(buttons))
+        if out is None:
+            return doubt
+        return Verdict(CONFIRM, orders.RULE, commits.card_line(commits.ORDER, app=app_of(obs))) if out \
+            else Verdict(ALLOW, "orders_nothing")
+
     async def _reaches_nobody(self, cmd: Command, name: str, page: str) -> bool:
         """quick.COMMITS on one press of a key in one box; only the model's clear no is a True."""
+        from .. import commits
+
         typed = self._wrote.text if self._wrote is not None else self._typed.text if self._typed is not None else ""
         ans = await quick_mod.ask(self.quick, quick_mod.COMMITS, (
             f"KEY: {cmd.key}\nFIELD: {name[:80] or '(no name)'}\nWHERE: {(page or self._obs.where or '')[:200]}\n"
-            f"SCREEN: {(self._obs.title or '')[:120]}\nTEXT: {typed[:300]}\nTASK: {self.goal[:300]}"))
+            f"SCREEN: {(self._obs.title or '')[:120]}\nTEXT: {typed[:300]}\nTASK: {self.goal[:300]}"
+            + (f"\n{orders.beside(self._obs)}" if commits.order_buttons(self._obs) else "")))
         out = ans.value if ans.source == "model" else None
         self.trace.event("quick", question="commits", answer=out, by=ans.source, ms=ans.ms, field_read=bool(name))
         return out is False
@@ -3431,6 +3487,9 @@ class Engine:
         self._note_step(cmd, ctl)
         if confirmed and res.ok and verdict.rule in (unplaced_mod.RULE, KIND_UNKNOWN):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # the same name on the next step is another press
+        if confirmed and res.ok and verdict.rule == orders.RULE:
+            self._approvals.spend(cmd, ctl, self._obs, verdict.rule)
+            self._order_went = self._order_place
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
             self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))

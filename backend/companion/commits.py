@@ -417,6 +417,21 @@ def writes_email(obs) -> bool:
                if (getattr(c, "role", "") or "").lower() in _TEXT_BOXES)
 
 
+def ordinary_box(name: str, where: str = "") -> bool:
+    """A form's own box ("City", a coupon, one with no name): nothing in its name says what Enter does there. Not one
+    that sends or may (enter_in), an email's text, one that searches or goes somewhere, or an AI's prompt."""
+    from .engine.asked_send import _SEARCH
+
+    n = _clean(name)
+    return not (enter_in(name) or _GOES.search(n) or _SEARCH.match(n) or ai_prompt(name, where))
+
+
+def order_buttons(obs) -> list:
+    """The buttons on this screen whose own words order or pay ("Place order", "भुगतान करें", "Jetzt kaufen")."""
+    return [str(c.name) for c in (getattr(obs, "controls", ()) or ())
+            if (getattr(c, "role", "") or "").lower() in _KEY_PRESSED and of_words(str(c.name or "")) in (ORDER, PAY)]
+
+
 def looks_like_address(text: str) -> bool:
     """The box holds a web address or a domain (Enter there goes to a page, it sends nothing)."""
     t = " ".join((text or "").split())
