@@ -326,6 +326,7 @@ class Safety:
         self.quick = quick
         self.threshold, self.timeout_s = threshold, timeout_s
         self.use_check = use_check
+        self.checked = ""  # the box the keyboard is in, when plain Enter there was found to reach nobody (loop._clears_box)
         self.look_is_old = False  # a step was taken since the look being judged: where the keyboard is may have changed
         self._scope: Optional[TaskScope] = None
         self._scope_goal: Optional[str] = None
@@ -416,9 +417,16 @@ class Safety:
             box = ctl if ctl is not None and (ctl.role or "").lower() in _BOXES else cursor_box(obs)
             on = ctl if ctl is not None else _focused(obs) if obs is not None else None
             focused = (on.name or "", on.role or "") if on is not None else ()
+        field = (box.name or "") if box is not None else ""
+        if self.checked and cmd.kind == CommandKind.KEY and cmd.key == "Enter":
+            # read just now: the look may be older than the last click, and a real window's look often marks no focus
+            field, focused = self.checked, (self.checked, "textbox")
         kind = commits.of_command(cmd.kind.value, name=name or "", role=(ctl.role if ctl is not None else ""),
                                   key=cmd.key or "", scope=self.scope(goal), drop=drop,
-                                  field_name=(box.name or "") if box is not None else "",
+                                  field_name=field,
+                                  email=cmd.kind == CommandKind.KEY and commits.writes_email(obs)
+                                  and (box is None or (box.role or "").lower() not in commits._SEARCH_ROLES),
+                                  checked=bool(self.checked) and field == self.checked,
                                   field_value=str(box.value or "") if box is not None else "",
                                   live=commits.live_session(obs), focused=focused, alone=not self.look_is_old
                                   and obs is not None and sum("focused" in c.state for c in obs.controls) == 1)

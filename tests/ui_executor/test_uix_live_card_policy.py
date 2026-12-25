@@ -56,9 +56,15 @@ async def test_a_key_on_a_focused_commit_button_asks(key, name):
 
 @pytest.mark.parametrize("key", ["Enter", "Space"])
 @pytest.mark.parametrize("role,name", [("button", "Cancel"), ("button", "Search"), ("checkbox", "Send me offers"),
-                                       ("textbox", "Search"), ("textbox", "Post"), ("textarea", "")])
+                                       ("textbox", "Search"), ("textarea", "")])
 def test_a_key_that_presses_no_commit_button_doesnt_ask(key, role, name):
     assert _check(f'key "{key}"', [C(1, role, name, state=["focused"])]).tier == Tier.CHANGE
+
+
+def test_enter_in_a_box_called_post_asks_as_the_driver_below_does():
+    """Check let it through and the driver asked (bug 72: one answer now, commits.enter_in); Space there is a space."""
+    box = [C(1, "textbox", "Post", state=["focused"])]
+    assert _check('key "Enter"', box).tier == Tier.ASK and _check('key "Space"', box).tier == Tier.CHANGE
 
 
 def test_space_in_a_box_of_a_task_that_sends_is_a_space():

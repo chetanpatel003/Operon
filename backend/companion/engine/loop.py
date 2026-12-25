@@ -2533,10 +2533,12 @@ class Engine:
             self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
                                  "asked to close one thing: close only its tab, or write done if it is already closed.")
             raise _Replan()
+        self.safety.checked = ""  # an answer is for one press
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
             self.safety.look_is_old = self._stale
+            self.safety.checked = await self._clears_box(cmd, use_model)
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
             kind = await self._learn_kind(cmd, ctl) if verdict.action == ALLOW and use_model else ""
             if kind is None and not asked_send.sends_unseen(cmd, self._wrote, self._obs.where or ""):  # that box is
@@ -2652,12 +2654,53 @@ class Engine:
                 self._presses[known] = out
         return "" if out is False else tiers.unplaced_card(press, app_of(obs))
 
+    async def _clears_box(self, cmd: Command, use_model: bool) -> str:
+        """Bugs 72 and 98: the name of the box the keyboard is in now, when plain Enter there reaches nobody, else "".
+        An email's own text says so itself (a new line). A name that doesn't say ("Post code", "Message Sam") goes to
+        the quick check, and anything but its clear no leaves the card. Asked for each press, so a "no" never covers
+        another box, another page or other words. Not asked when the answer changes nothing: the user's words or the
+        screen name who it goes to, or the task's own words make Enter a commit in any box."""
+        from .. import commits
+
+        if cmd.kind != CommandKind.KEY or cmd.key != "Enter" or self.mode == Mode.DRY_RUN:
+            return ""
+        read = getattr(self.driver, "typing_in", None)
+        at = await read() if callable(read) else None
+        if at is not None:
+            if at["secure"] or not at["box"]:
+                return ""
+            name, page = at["name"], at["page"]
+        else:
+            box = None if self._stale else asked_send.cursor_box(self._obs)
+            name, page = (box.name or "") if box is not None else "", ""
+        if commits.enter_in(name) == commits.NEW_LINE:
+            return commits._shown(name)
+        if not use_model or self.quick is None or commits.enter_in(name) != commits.UNSURE \
+                or commits.ai_prompt(name, page) or commits.ai_screen(self._obs) \
+                or asked_send.to_someone(name, self.request, self._obs) \
+                or commits.of_key("Enter", name, self.safety.scope(self.request), checked=True):
+            return ""
+        out = await self._reaches_nobody(cmd, name, page)
+        return commits._shown(name) if out else ""
+
+    async def _reaches_nobody(self, cmd: Command, name: str, page: str) -> bool:
+        """quick.COMMITS on one press of a key in one box; only the model's clear no is a True."""
+        typed = self._wrote.text if self._wrote is not None else self._typed.text if self._typed is not None else ""
+        ans = await quick_mod.ask(self.quick, quick_mod.COMMITS, (
+            f"KEY: {cmd.key}\nFIELD: {name[:80] or '(no name)'}\nWHERE: {(page or self._obs.where or '')[:200]}\n"
+            f"SCREEN: {(self._obs.title or '')[:120]}\nTEXT: {typed[:300]}\nTASK: {self.goal[:300]}"))
+        out = ans.value if ans.source == "model" else None
+        self.trace.event("quick", question="commits", answer=out, by=ans.source, ms=ans.ms, field_read=bool(name))
+        return out is False
+
     async def _keeps_to_itself(self, cmd: Command, use_model: bool) -> bool:
         """Enter with the AI's own words in a box: True when it reaches nobody else, spends nothing and can be undone,
         so no card (bug 86; Chetan, 25 Dec: something reversible doesn't need asking). The look is from before the
         typing and words typed at the cursor kept no box, so a YouTube search and prompts to an AI asked "Send ...?".
         Where the keyboard is now is read first; the box's own name settles it when it can, else the decision call.
         Not known, no answer, any doubt: False, and the card asks."""
+        from .. import commits
+
         if self.mode == Mode.DRY_RUN:
             return False  # nothing was typed: there is no box to read
         read, named = getattr(self.driver, "typing_in", None), self._wrote.ctl
@@ -2666,13 +2709,12 @@ class Engine:
             return False  # the keyboard isn't in a text box: Enter there may press a button
         name = at["name"] if at is not None else (named.name or "") if named is not None else ""
         page = at["page"] if at is not None else ""
-        out, by, ms = asked_send.reaches(name, page), "box", 0
+        out = asked_send.reaches(name, page, cmd.key)
+        if out is None and commits.enter_in(name) == commits.UNSURE and use_model:
+            return bool(self.safety.checked) and self.safety.checked == commits._shown(name)  # asked for this press
         if out is None and use_model and self.quick is not None:
-            ans = await quick_mod.ask(self.quick, quick_mod.COMMITS, (
-                f"KEY: {cmd.key}\nFIELD: {name[:80] or '(no name)'}\nWHERE: {(page or self._obs.where or '')[:200]}\n"
-                f"SCREEN: {(self._obs.title or '')[:120]}\nTEXT: {self._wrote.text[:300]}\nTASK: {self.goal[:300]}"))
-            out, by, ms = ans.value if ans.source == "model" else None, ans.source, ans.ms
-        self.trace.event("quick", question="commits", answer=out, by=by, ms=ms, field_read=at is not None)
+            return await self._reaches_nobody(cmd, name, page)
+        self.trace.event("quick", question="commits", answer=out, by="box", ms=0, field_read=at is not None)
         return out is False
 
     async def _guide(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, what: str) -> None:
@@ -3227,7 +3269,8 @@ class Engine:
 
         box = asked_send.cursor_box(self._obs)
         if box is not None and commits.of_key("Enter", box.name or "", self.safety.scope(self.request),
-                                              str(box.value or "")) != commits.SEND:
+                                              str(box.value or ""),
+                                              checked=commits._shown(box.name or "") == self.safety.checked) != commits.SEND:
             box = None  # a search or a form's field keeps its words after Enter: that is no unsent message
         box = box or clip.message_box(self._obs)
         return " ".join(str(box.value or "").split()) if box is not None and not box.secure else ""
@@ -3371,9 +3414,12 @@ class Engine:
         if cmd.kind == CommandKind.KEY and hasattr(self.driver, "key_timing"):
             self.driver.key_timing = None  # bug 12: this key's own parts only (a gate's no never reaches the driver)
         t2 = time.monotonic()
-        res = await self.actor(cmd, ctl, self._obs, confirmed)
-        self.acted += 1
-        self._driven += 1
+        from .. import commits
+
+        with commits.clearing(self.safety.checked if cmd.kind == CommandKind.KEY else ""):
+            res = await self.actor(cmd, ctl, self._obs, confirmed)
+            self.acted += 1
+            self._driven += 1
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0

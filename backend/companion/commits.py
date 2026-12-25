@@ -21,6 +21,8 @@ ask for it ("hang up the call" runs; a click on "Leave call" in a task about a l
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from ..same_name import both, either, in_words, readings, visible
 
@@ -91,13 +93,31 @@ NOT_BUTTONS = frozenset({"radio", "radiobutton", "checkbox", "option", "listitem
                          "dataitem", "switch", "menuitemradio", "menuitemcheckbox", "heading", "image", "statictext",
                          "document", "link", "hyperlink", "text field", "search field"})
 
-# A field that sends what is typed in it when Enter is pressed (a chat or a comment box). Words, any app.
-_SEND_FIELD = re.compile(r"\b(?:type\s+a\s+message|message|reply|write\s+a\s+(?:message|comment|reply)|comment|chat|"
-                         r"send\s+a\s+message|aa\s+message|nachricht|mensaje|messaggio|bericht|type\s+to\s+\S)", re.I)
+# A box that sends what is typed in it when Enter is pressed (a chat, a comment, a post): the words such a box is
+# called by, in one list for the engine, the gate and the drivers (they had two, and three answers: bugs 72 and 98).
+_SEND_WORD = (r"(?:(?:message|reply|comment|chat|nachricht|mensaje|messaggio|bericht)\w*|replies|prompt|compose|post|"
+              r"tweet|send|caption|dm)")
+_ANY_SEND_WORD = re.compile(rf"\b{_SEND_WORD}\b|\bwrite\s+a\b", re.I)
+# Which box it is follows from where the word stands. It is the box's own thing as the last word ("Add a comment"),
+# before "to" someone, or before a # or @ ("Message #general"). Before any other word it may only describe that word
+# ("Post code", "Comment ID", "Message type"), or not ("Message Sam"): the name doesn't say.
+_SENDS_IT = re.compile(rf"\b{_SEND_WORD}(?:\s*$|\s+to\s+\S|\s+[#@]\s*\w)|"
+                       r"\b(?:type\s+a\s+message|write\s+a\s+(?:message|comment|reply)|send\s+a\s+message)\b|"
+                       r"\b(?:type|write|talk)\s+to\s+\S|\b(?:write|say)\s+something\b|"
+                       r"\bask\s+(?:anything|me|a\s+question|claude|chatgpt|gemini|copilot)\b", re.I)
+_BODY = re.compile(r"\bbody\s*$", re.I)  # an email's own text ("Message Body"), not "Body type"
+_ASIDE = re.compile(r"\([^)]*\)|\[[^\]]*\]")  # "Comment (optional)"
+_PARTS = re.compile(r"[,;:|.!?\u2026]+(?:\s+|$)|\s+[-\u2013\u2014]\s+")  # "Message body, press Alt+F10 to exit"
+# What Enter does in a box, by its name.
+SENDS, UNSURE, NEW_LINE = "sends", "unsure", "new_line"
+# The box the engine just found Enter reaches nobody from (its quick check, quick.COMMITS), for the one key press it was
+# asked about: the gate and the driver below judge the same press, and have no model to ask. Not a yes from the user:
+# it settles only a box whose name is UNSURE, and only that box.
+CHECKED: ContextVar[str] = ContextVar("box_checked", default="")
 # To/Cc/Bcc only lead an email's address fields ("To", "Cc recipients"); "Type to Bitchless Bros" is WhatsApp's message box
-_NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|file\s*name)\b|^\s*(?:to|cc|bcc)\b", re.I)
+_NOT_SEND_FIELD = re.compile(r"\b(?:search|find|subject|address|url|filter|go\s+to|file\s*name)\b|^\s*(?:to|cc|bcc)\b", re.I)
 # The ones of these that search or go somewhere, in a form too.
-_GOES = re.compile(r"\b(?:search|find|url|filter|file\s*name|address\s+bar)\b", re.I)
+_GOES = re.compile(r"\b(?:search|find|url|filter|go\s+to|file\s*name|address\s+bar)\b", re.I)
 SEND_KEYS = frozenset({"Enter", "ctrl+Enter", "cmd+Enter", "ctrl+enter", "cmd+enter", "enter"})
 
 
@@ -357,7 +377,7 @@ def ai_screen(obs) -> bool:
              if (getattr(c, "role", "") or "").lower() in _TEXT_BOXES]
     names = [n for n in names if not _GOES.search(n)]
     prompts = [n for n in names if ai_prompt(n)]
-    if any(sends_on_enter(n) for n in names if n not in prompts):
+    if any(enter_in(n) for n in names if n not in prompts):  # an email's text goes to people too
         return False
     title = str(getattr(obs, "title", "") or "")
     if _AI_SITES.search(title) or _AI_TITLE.search(title):
@@ -365,14 +385,36 @@ def ai_screen(obs) -> bool:
     return bool(prompts) and all(names)
 
 
+def enter_in(field_name: str) -> str:
+    """What Enter does with the words in a box, by its name: SENDS (a chat's or a comment's box), NEW_LINE (an email's
+    own text; Ctrl+Enter sends it), UNSURE (a sending word that may only describe another: "Post code", "Message Sam")
+    or "" (nothing in the name sends: a search, an address, a form's own field). The strictest of its readings."""
+    got = {_enter_in(n) for n in readings(field_name)}
+    return next((g for g in (SENDS, UNSURE) if g in got), NEW_LINE if got == {NEW_LINE} else "")
+
+
+def _enter_in(name: str) -> str:
+    n = _clean(name)[:80]
+    parts = [p.strip() for p in _PARTS.split(_ASIDE.sub(" ", n)) if p.strip()] or [n]
+    if _BODY.search(parts[0]):
+        return NEW_LINE
+    if not n or _NOT_SEND_FIELD.search(n):
+        return ""
+    if any(_SENDS_IT.search(p) for p in parts):
+        return SENDS
+    return UNSURE if _ANY_SEND_WORD.search(n) else ""
+
+
 def sends_on_enter(field_name: str) -> bool:
-    """The focused field sends its words on Enter (a chat's message box, a comment box)."""
-    return either(_sending_box, field_name)
+    """The focused field sends its words on Enter, or may (a chat's message box, a comment box)."""
+    return enter_in(field_name) in (SENDS, UNSURE)
 
 
-def _sending_box(field_name: str) -> bool:
-    n = _clean(field_name)[:80]
-    return bool(n and _SEND_FIELD.search(n) and not _NOT_SEND_FIELD.search(n))
+def writes_email(obs) -> bool:
+    """An email is being written on this screen: its body is a box here. Ctrl+Enter and Cmd+Enter send it from any of
+    its boxes, the subject and To included."""
+    return any(enter_in(str(getattr(c, "name", "") or "")) == NEW_LINE for c in (getattr(obs, "controls", ()) or ())
+               if (getattr(c, "role", "") or "").lower() in _TEXT_BOXES)
 
 
 def looks_like_address(text: str) -> bool:
@@ -387,24 +429,28 @@ CLOSE_KEYS = frozenset({"cmd+w", "cmd+q", "ctrl+w", "ctrl+q", "alt+F4", "alt+f4"
 
 
 def of_key(key: str, field_name: str = "", scope=None, field_value: str = "", *, live: bool = False,
-           words=(), address: bool = False) -> str:
+           words=(), address: bool = False, email: bool = False, checked: bool = False) -> str:
     """Enter (or Ctrl/Cmd+Enter) is a send in a field that sends (a chat's message box), and, in a task whose words
     send, in any field that isn't plainly a search, an address or a subject (live, 23 Dec: WhatsApp's message box had
     no name the screen could read, and Enter sent the message with no card). Closing the window or quitting the app
     in a call or a meeting (`live`) ends it. Every other key is not a commit. `address`: the field holds a web address,
-    for a caller that isn't given what it holds (`field_value`)."""
+    for a caller that isn't given what it holds (`field_value`). `email`: an email is being written there (writes_email).
+    `checked`: the quick check said that plain Enter in this box reaches nobody; it settles an UNSURE name only."""
     address = address or looks_like_address(field_value)
-    return either(lambda n: _key(key, n, scope, address, live, words), field_name)
+    return either(lambda n: _key(key, n, scope, address, live, words, email, checked), field_name)
 
 
-def _key(key: str, field_name: str, scope, address: bool, live: bool, words) -> str:
+def _key(key: str, field_name: str, scope, address: bool, live: bool, words, email: bool = False,
+         checked: bool = False) -> str:
     if live and key in CLOSE_KEYS:
         return _ended(scope, words)
     if key not in SEND_KEYS or ai_prompt(field_name):
         return ""
-    if sends_on_enter(field_name):
+    n, box, plain = _clean(field_name)[:80], _enter_in(field_name), key.lower() == "enter"
+    if box == NEW_LINE:
+        return "" if plain else SEND
+    if box == SENDS or box == UNSURE and not (checked and plain) or email and not plain and not _GOES.search(n):
         return SEND
-    n = _clean(field_name)[:80]
     kinds = task_kinds(scope, words)
     if n and _NOT_SEND_FIELD.search(n):
         # a search, an address bar, a subject, a To field: Enter there sends nothing. "Email address" and "Subject" are
@@ -446,16 +492,29 @@ def of_focused_key(key: str, focus: dict | None, scope=None, *, live: bool = Fal
     if not f.get("known"):
         return ""
     name, role = str(f.get("name") or ""), str(f.get("role") or "")
-    if key == "Enter" and _BODY.search(name):
-        return ""  # an email's own text: Enter starts a new line there (autopilot/keys.sends); Ctrl+Enter sends it
     got = of_key_press(key, name, role, scope, live=live, words=words)
     if not got and role not in _SEARCH_ROLES and not _SEARCH.match(name) and not backs_out(key, name, role):
         box = not role or role in _TEXT_BOXES
-        got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")))
+        got = of_key(key, name if box else "", scope, live=live, words=words, address=bool(f.get("address")),
+                     email=bool(f.get("email")), checked=cleared(name))
     return "" if got == SEND and f.get("ai") else got  # asking an AI assistant is a search
 
 
-_BODY = re.compile(r"\bbody\b", re.I)
+@contextmanager
+def clearing(name: str):
+    """While one key is pressed: `name` is the box CHECKED tells the gate and the driver about ("" for none)."""
+    was = CHECKED.set(name)
+    try:
+        yield
+    finally:
+        CHECKED.reset(was)
+
+
+def cleared(name: str) -> bool:
+    """The quick check cleared plain Enter in this box, for the key press under way."""
+    return bool(_shown(name)) and CHECKED.get() == _shown(name)
+
+
 _SEARCH_ROLES = frozenset({"searchbox", "search field", "searchfield"})
 # The keys whose meaning depends on what has the keyboard.
 FOCUS_KEYS = SEND_KEYS | {"Space"}
@@ -488,7 +547,8 @@ def of_action(kind: str, args: dict | None = None, *, label: str = "", control: 
 
 
 def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", field_name: str = "", scope=None,
-               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = (), alone: bool = False) -> str:
+               drop: str = "", field_value: str = "", live: bool = False, focused: tuple = (), alone: bool = False,
+               email: bool = False, checked: bool = False) -> str:
     """The engine's command kinds (autopilot.types.CommandKind values). `live`: the screen is a call or a meeting.
     `focused`: (name, role) of the control that has the focus, for a key that presses it. `alone`: nothing else shows
     as focused, on a look no step has been taken since; without it a key is judged by the box it may be in, too."""
@@ -500,7 +560,7 @@ def of_command(kind: str, *, name: str = "", role: str = "", key: str = "", fiel
         got = of_key_press(key, *focused, scope=scope, live=live) if focused else ""
         if got or (alone and focused and backs_out(key, *focused)):
             return got
-        return of_key(key, field_name, scope, field_value, live=live)
+        return of_key(key, field_name, scope, field_value, live=live, email=email, checked=checked)
     return ""
 
 

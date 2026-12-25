@@ -57,4 +57,6 @@ def test_an_ai_chat_still_doesnt_ask(boxes, title, where, cmd):
 def test_enter_in_the_ai_box_itself_doesnt_ask_beside_a_chat():
     obs = screen("Ask Meta AI or Search", "Type a message", cursor=1)
     assert kinds(ENTER, obs, CHAT) == {""}
-    assert kinds(ENTER, screen("Ask Gemini", "Message Body", cursor=2), CHAT) == {commits.SEND}
+    email = screen("Ask Gemini", "Message Body", cursor=2)
+    assert kinds(ENTER, email, CHAT) == {""}  # a new line in the email (bug 98); Cmd+Enter is what sends it
+    assert kinds(Command(CommandKind.KEY, key="cmd+enter"), email, CHAT) == {commits.SEND}
