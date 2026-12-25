@@ -44,6 +44,16 @@ def _permission(key: str, value) -> dict:
     return _row(key, None, f"{name}: couldn't check. If something doesn't work, look in {PANES[key]}.")
 
 
+def all_set(rows: list[dict]) -> bool:
+    """Every row is OK: one that couldn't be checked, or is a next step, isn't all set. The check's last line and
+    Settings → Companion's permissions heading (GET /api/companion/permissions) both ask here."""
+    return bool(rows) and all(r["ok"] is True for r in rows)
+
+
+def permission_rows(health: Optional[dict]) -> list[dict]:
+    return [_permission(key, (health or {}).get(key)) for key in PANES]
+
+
 def permissions() -> list[dict]:
     try:
         from .. import platform
@@ -57,7 +67,7 @@ def permissions() -> list[dict]:
         h = P.health() or {}
     except Exception:
         h = {}
-    return [_permission(key, h.get(key)) for key in PANES]
+    return permission_rows(h)
 
 
 def drivers() -> list[dict]:
@@ -165,7 +175,8 @@ def text(result: Optional[dict] = None) -> str:
     r = result or run()
     mark = {True: "OK  ", False: "FIX ", None: "?   "}
     lines = ["Oculiz engine doctor"] + [f"{mark[c['ok']]}{c['line']}" for c in r["checks"]]
-    lines.append("All set." if r["ok"] else "Fix the lines marked FIX, then run the doctor again.")
+    lines.append("All set." if all_set(r["checks"]) else "Nothing to fix. Read the lines marked ?." if r["ok"] else
+                 "Fix the lines marked FIX, then run the doctor again.")
     return "\n".join(lines)
 
 

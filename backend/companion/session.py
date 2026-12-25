@@ -179,6 +179,7 @@ class CompanionState:
         # The last real question asked, so "try again" can re-ask it (even
         # when that turn failed and never made it into the history).
         self.last_question: str = ""
+        self.last_question_pill = ""  # the suggestion pill it was, if any: "try again" doesn't make it the user's
         # Which AI answers, chosen in the model picker or by voice ("switch to
         # Claude", "route to the best model"): "auto" (Oculiz AI first), "best",
         # or a tool id. Kept per mode, so Present and the companion each remember theirs.
@@ -357,7 +358,7 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
     model = stt._get_model()
     with priority.interactive():
         segments, _info = model.transcribe(
-            audio, language=lang, vad_filter=True, **stt.FAST,
+            audio, language=hearing.whisper_language(chosen), vad_filter=True, **stt.FAST,
             initial_prompt=hearing.prompt(list(hint_words or []), style_line),
         )
         segs = list(segments)
@@ -976,6 +977,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
     user_text = await _resolve(turn, inp, user_text, skill_start)
     if user_text is None:
         return  # "new task" alone: the next request starts it
+    STATE.tasks.asking_pill = turn.pill  # a question Oculiz asks back remembers whose words it is about
     shortcut = await _shortcuts(turn, inp, user_text, skill_start)
     if shortcut is None:
         return  # a shortcut answered
@@ -1021,6 +1023,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
 
     # The router (router.py): one lead profile, and whether to look.
     # Pending questions are answered by this turn or not at all (used up either way).
+    pills_asked = {p.text: p.pill for p in STATE.tasks.pending.values() if p.pill}
     pending = STATE.tasks.take("look")
     pending_task = STATE.tasks.take("new_task")
     if not turn.present and sg is None and not inp.continue_guide and router.rules.start_plan(user_text):
@@ -1041,6 +1044,8 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
                           autopilot=_autopilot_on(), autopilot_off=_autopilot_off_mode())
     route = router.route(req)
     turn.start_plan = route.rule == "words:start_plan"
+    if route.text != user_text and route.text in pills_asked:  # "yes" to a question about a pill's request
+        turn.pill = STATE.tasks.asking_pill = pills_asked[route.text]
     if route.rule == "words:this_file":
         # Phase 8: "open this file": Finder's or Explorer's selection when it is in front (read only),
         # else the screen (Look).
@@ -1114,7 +1119,7 @@ async def _request(turn: "agent_loop.Turn", inp: TurnInput) -> None:
         if not turn.task_new and route.text and route.profile != "files" and turn.task.scope.set_at:
             quick = scope_mod.from_rules(route.text)
             _widen(turn, quick)  # F105: a later turn's own words (obvious phrasings)
-            if quick is None and turn.own_words:
+            if quick is None and turn.own_words and not turn.pill:
                 # Live, 19 Dec: "drag to select the words ..." in a task begun with "write a letter" asked "Drag
                 # across ...?": only obvious phrasings widened a later turn. Its words now get the same reading as a
                 # first turn's, beside the plan; the gate waits for it only when it needs it.
@@ -1239,19 +1244,20 @@ async def _files_prep(turn: "agent_loop.Turn", text: str, rule: str = "") -> Non
     if turn.task is not None:
         base = scope_mod.files_rules(text, turn.files_folder) + scope_mod.settings_rules(text)
         rules = base + scope_mod.terminal_rules(text, turn.files_folder, base)
-        if not turn.task.scope.set_at:
+        pills_task = bool(turn.task.goal_pill)
+        if not turn.task.scope.set_at and (turn.task_new or not pills_task):
             turn.task.set_scope(tasks.Scope(rules, set_at=time.time()))
         elif turn.task_new:
             # Jarvis (17 Dec 2026): this task's own first words, with its scope already started (the engine seeded
             # the sites they name, or scope.begin set the obvious phrasings): what they allow in files is added, as
             # set_scope would have. Before, it was dropped, so "save it as a PDF in my Downloads folder" still
             # showed a "Make … in Downloads" card.
-            turn.task.add_user_rules(rules)
+            turn.task.add_word_rules(rules)
         else:
             _widen(turn, rules, files_named=bool(intent.files_folder(text)) and bool(turn.files_folder))
     # the folder these words name, resolved (folders.ensure: allowed once for this task, no card)
     turn.files_folder_named = bool(turn.files_folder) and intent.files_folder(text) not in ("", "front") \
-        and turn.own_words
+        and turn.own_words and not turn.pill
 
 
 def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None:
@@ -1263,7 +1269,7 @@ def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None
     rec = turn.task
     if rec is None or not rules:
         return
-    if not turn.own_words:
+    if not turn.own_words or turn.pill:
         turn.tr.rec["widen"] = "not_own_words"
         return
     keep = scope_mod.within_task(rules, _task_folders(rec, turn.files_folder if files_named else ""))
@@ -1501,11 +1507,12 @@ async def _intent_route(turn, req, rules_route):
     # may carry the acting lane their earlier words in that task asked for. A new task carries nothing.
     carry: frozenset = frozenset()
     d = turn.resolved
-    if d is not None and d.action in ("continue", "back") and turn.own_words:
+    if d is not None and d.action in ("continue", "back") and turn.own_words and not turn.pill:
         t = STATE.tasks.find(d.task_id)
         carry = frozenset(getattr(t, "asked_lanes", set()) or set()) if t is not None else frozenset()
     res = intent_call.checked(res, req.text, carry)
-    if res.lane in intent_call.ACTING and res.guard_row == "words_ask_action" and turn.own_words:
+    if res.lane in intent_call.ACTING and res.guard_row == "words_ask_action" and turn.own_words \
+            and not turn.pill:
         turn.asked_lane = res.lane  # this turn's own words asked for it: its task remembers (after binding)
     if turn.resolved is not None and turn.resolved.action == "new" and turn.interrupted:
         # PR 2: a new task stops what the old one ran first, and says so (the cancel already stopped it; a pending
@@ -1719,6 +1726,15 @@ async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str)
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
+    """The task this turn belongs to (_task_for), told which suggestion pill the turn asks with, if any: a pill's text
+    allows only its own request. A guided step's click brings no words: it carries on with what started the task."""
+    rec = _task_for(turn, inp, route, sg)
+    if rec is not None:
+        rec.asking_pill = rec.goal_pill if inp.continue_guide else turn.pill
+    return rec
+
+
+def _task_for(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
     """The task this turn belongs to (phase 3). A walkthrough's own turns
     (clicks, Done, asides) join its task; a question Oculiz asks back joins
     nothing new; anything else starts a task, with the router's lead."""
@@ -1757,7 +1773,7 @@ def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.Task
             t.profiles.append(route.profile)
         return t
     turn.task_new = True
-    return store.start(route.text, route.profile)
+    return store.start(route.text, route.profile, pill=turn.pill)
 
 
 def _resolved_task(turn: "agent_loop.Turn") -> tasks.TaskRecord | None:
@@ -1821,6 +1837,8 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
             # task's own site asked "Open amazon.in? amazon.in isn't a site you asked for." The task's own words go on.
             turn.resolved = d
             turn.tr.rec["resolver"] = d.trace()
+            if just[0].goal_pill:
+                turn.pill = just[0].goal_pill
             return resume_request(just[0].goal)
     turn.resolved = d
     turn.tr.rec["resolver"] = d.trace()
@@ -1830,6 +1848,8 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         # F108: "on the browser" right after "open my irctc …": the task's last request, with these words.
         rec = STATE.tasks.find(clar.task_id)
         last = str(rec.turns[-1].get("user") or "") if rec is not None and rec.turns else ""
+        if last and rec.turns[-1].get("pill"):
+            turn.pill = rec.turns[-1]["pill"]
         return f"{last} ({text})" if last else text
     if not d.forced:
         return text
@@ -1903,7 +1923,7 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
     was told, or the turn just ends)."""
     emit, tinfo = turn.emit, turn.tinfo
     user_text = (inp.text or "").strip()
-    turn.own_words = not inp.suggested
+    turn.own_words, turn.pill = not inp.suggested, user_text if inp.suggested else ""
     skill_start = None
     from .. import skills as _skills
 
@@ -1948,8 +1968,10 @@ async def _hear(turn: "agent_loop.Turn", inp: TurnInput) -> tuple[str, dict | No
         return None
     if user_text and intent.is_retry(user_text) and STATE.last_question:
         user_text = STATE.last_question  # "try again" → the same question, asked again
+        if STATE.last_question_pill:
+            turn.own_words, turn.pill = False, STATE.last_question_pill
     elif user_text and not inp.continue_guide and skill_start is None:
-        STATE.last_question = user_text
+        STATE.last_question, STATE.last_question_pill = user_text, turn.pill
     return user_text, skill_start
 
 

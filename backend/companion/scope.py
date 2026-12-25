@@ -633,7 +633,7 @@ def covers(scope: Scope, action: str, target: str, app: str = "") -> bool:
     a control's app for click/type/submit. `app` is the task's own app,
     what an "on" of "" stands for."""
     for r in scope.rules:
-        if r.action != action:
+        if r.action != action or not getattr(r, "allows", True):
             continue
         on = r.on
         if action in ("open", "pay") and on.startswith(HOST_ONLY):

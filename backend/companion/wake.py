@@ -426,9 +426,11 @@ def loudness_fix(audio: np.ndarray) -> np.ndarray:
 
 def _transcribe(model, audio: np.ndarray) -> str:
     audio = loudness_fix(audio)
-    lang = (app_settings.load().get("companion_language") or "en").strip()
+    from . import hearing
+
+    lang = hearing.whisper_language(app_settings.load().get("companion_language"))
     segments, _info = model.transcribe(
-        audio, language=None if lang == "auto" else lang, beam_size=1, vad_filter=False,
+        audio, language=lang, beam_size=1, vad_filter=False,
         without_timestamps=True, condition_on_previous_text=False,
     )
     out = []
