@@ -142,6 +142,7 @@ def remember_task_window(turn, driver, acted: int) -> None:
         return
     try:
         task.work_window = {k: win.get(k) for k in ("hwnd", "pid", "process", "app", "title")}
+        task.opened_windows = driver.scope.opened() | (getattr(task, "opened_windows", None) or set())
     except Exception:
         pass
 
@@ -150,6 +151,17 @@ def remember_task_window(turn, driver, acted: int) -> None:
 # window. Live, 19 Dec: with Excel brought forward, "scroll down" went back to the Edge window the last task used and
 # scrolled it. (A request carrying the task's work on, "add the Fade transition to it", still goes back.)
 HERE_KINDS = frozenset({"scroll", "page", "sideways", "press", "click", "type", "undo", "tab", "browser"})
+
+
+def _knows_its_own(turn, d):
+    """Bug 148 (live, 25 Dec): "New Chat" opened a panel, the task stopped, and after "continue" every type into that
+    panel was refused: the new driver took it for a window the user had open. What the task's app opened while the task
+    worked stays the task's. A window opened after it stopped isn't: nobody can say whose that is."""
+    opened = getattr(getattr(turn, "task", None), "opened_windows", None)
+    if opened:
+        pid = int(d.scope.window.get("pid") or 0)
+        d.scope.already_open -= {h for p, h in opened if p == pid}
+    return d
 
 
 async def _front_driver(turn, here: bool = False):
@@ -223,12 +235,12 @@ async def _front_driver(turn, here: bool = False):
 
         unread = page_unread(platform.get(), front)
         if not unread:
-            return bdriver.BrowserDriver(turn, dict(front), bundle=bundle)
+            return _knows_its_own(turn, bdriver.BrowserDriver(turn, dict(front), bundle=bundle))
         # W1: its page can't be read (Windows today): that window as an app (its tree), never another tab
     d = DesktopDriver(turn, dict(front))
     d.page_unread = unread  # for the trace
     d.hand_to_user = False  # the engine finds another way itself (driver.hand_to_user)
-    return d
+    return _knows_its_own(turn, d)
 
 
 ACCESSIBILITY_LINE = ("I can't read or click in your apps yet: Oculiz needs Accessibility. Open System Settings, "
