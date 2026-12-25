@@ -130,14 +130,15 @@ class Scope:
     set_at: float = 0.0
 
     def to_dict(self) -> dict:
-        return {"rules": [{"action": r.action, "on": r.on, "source": r.source} for r in self.rules],
+        return {"rules": [{"action": r.action, "on": r.on, "source": r.source,
+                           **({} if r.allows else {"allows": False})} for r in self.rules],
                 "set_at": self.set_at}
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Scope":
         d = d or {}
-        return cls(tuple(ScopeRule(r["action"], r.get("on", "")) for r in d.get("rules") or []),
-                   float(d.get("set_at") or 0))
+        return cls(tuple(ScopeRule(r["action"], r.get("on", ""), allows=r.get("allows") is not False)
+                         for r in d.get("rules") or []), float(d.get("set_at") or 0))
 
 
 @dataclass(frozen=True)
@@ -169,11 +170,13 @@ class TaskRecord:
                  now: float | None = None) -> None:
         now = time.time() if now is None else now
         self.id = id or uuid.uuid4().hex[:12]
-        self.goal = goal                      # the user's words, unchanged (or a clicked pill's: goal_pill)
+        self.goal = goal                      # the user's words, unchanged (or not their own: goal_pill)
         # Bug 39: a suggestion pill's text is the model's, clicked. What it names is allowed for that request only:
         # its rules are kept apart from the user's, and in any other turn they only limit (ScopeRule.allows).
-        self.goal_pill = ""                   # the pill that started this task ("": the user's own words did)
-        self.asking_pill = ""                 # the pill the turn under way asks with (session._bind_task)
+        # Words that aren't the user's own, a tapped suggestion's (a "pill") or a line not heard clearly
+        # (session._not_own): those that started this task, and those the turn under way asks with. "": the user's own.
+        self.goal_pill = ""
+        self.asking_pill = ""
         self._pill_rules: dict[str, tuple] = {}
         self.lead = lead                      # guide, look, query, shortcut
         self.app = app                        # the app the task is in (for its summary)
@@ -265,6 +268,11 @@ class TaskRecord:
         if self.asking_pill:
             return self._keep_for_pill(self.asking_pill, rules)
         return self.add_user_rules(rules)
+
+    def limit_by(self, words: str, rules) -> int:
+        """Bug 115: rules read, in the middle of the task, from words that aren't the user's own: they limit (the kind
+        of file) and never allow, their own request included."""
+        return self._keep_for_pill(words, tuple(replace(r, allows=False) for r in rules))
 
     def widen_scope(self, rule: ScopeRule, approval: "Approval") -> None:
         """Add one rule, only with the user's yes to it (the gate's confirmation)."""

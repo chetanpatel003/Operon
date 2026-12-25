@@ -1265,14 +1265,17 @@ def _widen(turn: "agent_loop.Turn", rules, *, files_named: bool = False) -> None
     the user's own (typed, or heard clearly; never a suggestion pill the model wrote, a screen, a page or a file:
     those never reach here as words), and only over folders this task has named or shown (a folder these words
     name counts). The gate's rows still apply after it: F94's card for whole and protected folders, F97's for a
-    target this task never named or showed, F85's for a target traced to a file."""
+    target this task never named or showed, F85's for a target traced to a file. Words that aren't the user's own
+    allow nothing more, but the kind of file they name limits the task as typed words would."""
     rec = turn.task
     if rec is None or not rules:
         return
-    if not turn.own_words or turn.pill:
+    keep = scope_mod.within_task(rules, _task_folders(rec, turn.files_folder if files_named else ""))
+    words = _not_own(turn, turn.user_text)
+    if words:
+        rec.limit_by(words, [r for r in keep if scope_mod.names_kind(r.on)])  # bug 115: "trash the pdfs": only pdfs
         turn.tr.rec["widen"] = "not_own_words"
         return
-    keep = scope_mod.within_task(rules, _task_folders(rec, turn.files_folder if files_named else ""))
     n = rec.add_user_rules(keep)
     turn.tr.rec["widen"] = {"rules": n, "dropped": len(tuple(rules)) - len(keep)}
 
@@ -1726,12 +1729,20 @@ async def _engine_setup(turn: "agent_loop.Turn", inp: TurnInput, user_text: str)
 
 
 def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
-    """The task this turn belongs to (_task_for), told which suggestion pill the turn asks with, if any: a pill's text
-    allows only its own request. A guided step's click brings no words: it carries on with what started the task."""
+    """The task this turn belongs to (_task_for), told the words it asks with when they aren't the user's
+    own (_not_own): those allow only their own request. A guided step's click brings no words: it carries on
+    with what started the task."""
     rec = _task_for(turn, inp, route, sg)
     if rec is not None:
-        rec.asking_pill = rec.goal_pill if inp.continue_guide else turn.pill
+        rec.asking_pill = rec.goal_pill if inp.continue_guide else _not_own(turn, route.text)
     return rec
+
+
+def _not_own(turn: "agent_loop.Turn", words: str) -> str:
+    """Whose words this turn asks with, the one answer (bugs 115, 117): "" when they are the user's own (typed, or heard
+    clearly), else the words: a suggestion the model wrote, tapped, or a line not heard clearly. Those allow only their
+    own request, and the kind of file they name still limits the task (tasks.TaskRecord.scope)."""
+    return turn.pill or ("" if turn.own_words else turn.heard or words)
 
 
 def _task_for(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskRecord | None:
@@ -1773,7 +1784,7 @@ def _task_for(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.TaskR
             t.profiles.append(route.profile)
         return t
     turn.task_new = True
-    return store.start(route.text, route.profile, pill=turn.pill)
+    return store.start(route.text, route.profile, pill=_not_own(turn, route.text))
 
 
 def _resolved_task(turn: "agent_loop.Turn") -> tasks.TaskRecord | None:
