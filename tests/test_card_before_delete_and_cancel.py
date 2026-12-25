@@ -120,6 +120,9 @@ CANCELLING = S(says=("Are you sure you want to cancel your order?",), buttons=("
     ("Delete all 40", S(), "delete"), ("chat delete karo", S(), "delete"), ("चैट मिटाएं", S(), "delete"),
     ("Löschen", S(), "delete"), ("削除", S(), "delete"),
     ("Delete forever", S(says=("Conversations are moved to Bin",)), "delete"),
+    ("Delete account", S(says=("Everything is moved to Bin",)), "delete"),
+    ("Delete account", S(says=("Inbox Sent Drafts Trash",)), "delete"),
+    ("Delete", S(buttons=tuple("123456789"), where="https://forum.example.com"), "delete"),  # page numbers, no keypad
     ("Cancel order", S(), "cancel"), ("Cancel my booking", S(), "cancel"), ("order cancel karo", S(), "cancel"),
     ("ऑर्डर रद्द करें", S(), "cancel"), ("Yes, cancel order", S(), "cancel"),
     ("Yes", DELETING, "delete"), ("हाँ", DELETING, "delete"), ("Confirm", CANCELLING, "cancel"), ("Yes", CANCELLING, "cancel"),
@@ -146,11 +149,51 @@ async def test_everyday_presses_get_no_card_and_no_check(name):
 @pytest.mark.parametrize("name,screen", [
     ("Cancel", DELETING), ("Cancel", CANCELLING), ("Keep", DELETING), ("No", CANCELLING),
     ("Delete", S(where="Microsoft Word")), ("Delete", S(buttons=tuple("0123456789"), where="Calculator")),
-    ("Delete", S(says=("This email will be moved to Bin",))), ("Remove", S(title="Shopping Cart")),
+    ("Remove", S(where="https://shop.example.com/cart?id=1")), ("Move this chat to the Bin", DELETING),
     ("OK", S(says=("How do I cancel my order?",))),
 ])
 def test_no_card_where_nothing_is_lost(name, screen):
     assert losses.judge(name, "button", screen) == ("", False)
+
+
+# -- someone else's text never takes a card away ----------------------------------------------------------------------------------
+MESSAGES = ["please put the milk carton in the bin", "relax, you can undo it later", "it will be moved to Trash"]
+
+
+@pytest.mark.parametrize("message", MESSAGES)
+@pytest.mark.parametrize("button", ["Delete", "Yes"])
+def test_a_message_about_a_bin_is_for_the_quick_check(message, button):
+    screen = S(says=("Zara", message, "Delete this chat?"), buttons=(button, "Cancel"))
+    assert losses.judge(button, "button", screen) == ("delete", False)
+
+
+def with_text(text, button="Delete", question="Delete this chat?"):
+    return lambda w: [item(w, "text", text, 0, 60), *sheet(button, question)(w)]
+
+
+@pytest.mark.parametrize("message", MESSAGES)
+@pytest.mark.parametrize("button", ["Delete", "Yes"])
+@pytest.mark.parametrize("check", [None, True])
+async def test_a_message_about_a_bin_keeps_the_card(world, message, button, check):
+    decider = None if check is None else ScriptedQuick({quick.PRESS: check, quick.KIND: "delete"})
+    cards, clicks, res = await drive(world, "tidy up", with_text(message, button), ["Next", button], decider=decider)
+    assert len(cards) == 1 and len(clicks) == (1 if check is None else len(clicks)) and res.outcome == "declined"
+    assert not any("Zara" in c for c in cards)
+
+
+async def test_an_email_that_goes_to_the_bin_gets_no_card(world):
+    decider = ScriptedQuick({quick.PRESS: False, quick.KIND: "none"})
+    cards, clicks, _r = await drive(world, "tidy up", with_text("Emails you delete are moved to Bin", question="Newsletter"),
+                                    ["Next", "Delete"], decider=decider)
+    assert cards == [] and len(clicks) == 2
+    asked = [t for q, t in decider.asked if q == quick.PRESS]
+    assert len(asked) == 1 and "moved to Bin" in asked[0]  # it is told what the app says
+
+
+@pytest.mark.parametrize("name,sure", [("Clear text messages", False), ("Clear recent chats", False), ("Remove account", False)])
+def test_a_list_word_inside_a_name_clears_nothing(name, sure):
+    assert losses.judge(name, "button", S()) == ("delete", sure)
+    assert losses.judge(name, "button", S(where="https://shop.example.com/cart")) == ("delete", sure)
 
 
 def test_a_row_or_a_tab_named_delete_is_no_press():
@@ -175,10 +218,43 @@ def yes(said="delete the chat with Zara"):
     ("Delete this chat?", "Delete", True), ("Delete chat with Zara?", "Yes", True),
     ("Delete chat with Omar?", "Delete", None),  # another person: the quick check, and no answer asks again
     ("Delete all 40 chats?", "Delete", False), ("Delete message?", "Delete for everyone", False),
+    ("Delete chat?", "Report and delete", None), ("Omar will be removed", "Delete", None),
 ])
 def test_the_yes_covers_only_the_same_thing(text, button, covered):
     after = S(says=("Zara", text), buttons=("Delete chat", button, "Cancel"))
     assert losses.same_thing(yes(), button, after) is covered
+
+
+@pytest.mark.parametrize("request_,first,text", [
+    ("delete the call with Zara", "Delete call", "Delete all calls?"), ("delete the small note", "Delete note", "Delete all notes?"),
+    ("delete the 40 day old chat", "Delete chat", "Delete 4 chats?"), ("delete the 40 day old chat", "Delete chat", "Delete 40 chats?"),
+    ("delete the chat with Samir", "Delete chat", "Delete chat with Sam?"),
+    ("delete the chat with Sam", "Delete chat", "Delete chat with Sam Rao?"),
+    ("ज़ारा की चैट मिटाओ", "Delete chat", "उमर की चैट मिटाएं?"),
+])
+def test_words_and_numbers_are_compared_whole(request_, first, text):
+    was = S(says=("Zara",), buttons=(first,))
+    agreed = losses.yes_to("delete", losses.card("delete", first, "WhatsApp"), first, request_, was)
+    after = S(says=("Zara", text), buttons=(first, "Delete", "Cancel"))
+    assert losses.same_thing(agreed, "Delete", after) is None  # not covered: the quick check, and no answer asks
+
+
+@pytest.mark.parametrize("answer,wanted", [(True, 1), (False, 2), (None, 2)])
+async def test_a_dialog_the_rules_cant_match_is_the_quick_checks(world, answer, wanted):
+    w, _d = world
+    first = w.clicked
+    w.clicked = lambda x, y: w.show(sheet("Yes", "Delete chat with Omar?")(w)) \
+        if (w.p.element_at(x, y) or {}).get("name") == "Delete chat" else first(x, y)
+    decider = ScriptedQuick({quick.SAME: answer if answer is not None else RuntimeError("busy"), quick.PRESS: False,
+                             quick.KIND: "delete"})
+    cards, _c, _r = await drive(world, "tidy up", sheet("Delete chat", "Chat info"), ["Next", "Delete chat", "Yes"],
+                                answer=lambda c: True, decider=decider)
+    assert len(cards) == wanted
+
+
+def test_a_name_from_the_list_behind_counts_when_the_dialog_shows_it():
+    after = S(says=("Zara", "Omar", "Delete chat?", "Omar"), buttons=("Delete chat", "Delete", "Cancel"))
+    assert losses.same_thing(yes(), "Delete", after) is None
 
 
 def test_the_yes_covers_nothing_when_no_dialog_opened():
