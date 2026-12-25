@@ -240,6 +240,11 @@ def _kind_spec(on: str) -> dict:
     return out
 
 
+def names_kind(on: str) -> bool:
+    """Does the rule name a kind of file ("... | kind: PDF")?"""
+    return bool(_kind_spec(on))
+
+
 def kind_label(on: str) -> str:
     """The kind in words, for "not a PDF": "an installer or PDF", "older than 30 days"."""
     spec = _kind_spec(on)
