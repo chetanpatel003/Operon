@@ -2488,7 +2488,7 @@ class Engine:
             self.tasks.add_command("Say a short line", k.value, tasks_mod.DONE if speaks else tasks_mod.PLANNED)
             self.trace.event("line", **command_fields(cmd))
             if speaks:
-                await self.host.say(cmd.text[:2000])
+                await self.host.say(cmd.text)
                 self._ran_as_asked()
                 self._told += 1
                 self._shown_line = ""  # the card has the words already
@@ -2879,7 +2879,7 @@ class Engine:
                                  "The goal asks for something to be done, not only told: do it now, with this.")
             return True
         if ok:
-            raise _Finish(self._result(DONE, found[:2000]))
+            raise _Finish(self._result(DONE, found))
         self._answers.append("THE WEB SEARCH ISN'T AVAILABLE RIGHT NOW. Write done with what you know, saying plainly it "
                              "may be out of date and that they can ask you to open Google for it.")
         return False
@@ -3656,7 +3656,7 @@ class Engine:
                 and self._files_acted is None)
 
     async def _done(self, cmd: Command) -> None:
-        words = cmd.text.strip()[:2000] or "Done."  # live: a 300-char cap cut an answer mid-sentence
+        words = cmd.text.strip() or "Done."  # never cut (bug 76): the card scrolls, and the voice stops when told
         if self.office is not None and self.office.changes and not self.acted and self.mode != Mode.DRY_RUN:
             self.tasks.add_command("Finish", "done", tasks_mod.DONE)  # each change was made by the app, or refused
             raise _Finish(self._result(DONE, words))
