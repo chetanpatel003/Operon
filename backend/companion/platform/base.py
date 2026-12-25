@@ -317,6 +317,11 @@ class Platform(Protocol):
     # The window of another app that is in the way of this one, over a point of it or over all of it, or None:
     # {app, title, level, floating, rect, hwnd, pid} (shared.cover_of). Read only.
     def covering(self, window: dict, point=None) -> dict | None: ...
+    # Is this window still there, on the screen or not (minimised, hidden, on another Space)? False: it is gone for good.
+    # None: it can't be told. Read only.
+    def window_exists(self, window: dict) -> bool | None: ...
+    # Enter (cancel: Escape) on the focused field of app `pid` by Accessibility: "ran", "unsupported", "gone", "unsure".
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str: ...
     # Has a floating window of another app something at this point of `window`? None: it can't be told. Only on a
     # platform whose windows(point=).under is found among ordinary windows (the Mac). Read only.
     # def floating_at(self, window: dict, point) -> bool | None
@@ -354,6 +359,9 @@ class NoPlatform:
         return ""  # no screen access
 
     def covering(self, window: dict, point=None) -> dict | None:
+        return None
+
+    def window_exists(self, window: dict) -> bool | None:
         return None
 
     def show_window(self, window: dict) -> bool:

@@ -34,6 +34,7 @@ import re
 import threading
 import time
 import uuid
+import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -324,6 +325,7 @@ class Confirms:
         self._waited = 0.0                       # F102: seconds cards have waited for the user, all told ...
         self._open_at: dict[str, tuple[float, asyncio.Future, asyncio.AbstractEventLoop]] = {}  # ... the open ones
         self._last_closed = float("-inf")       # when the last card was answered or closed (monotonic)
+        self._on_end: list = []                 # who wants to know when a card ends (weak: a driver that is gone is dropped)
         self._status: set[str] = set()          # cards that stay up while Oculiz works (the driving bar): not a question
 
     def open(self, answers: tuple[str, ...] = ANSWERS, status: bool = False) -> tuple[str, asyncio.Future]:
@@ -352,6 +354,22 @@ class Confirms:
                 return True
         return time.monotonic() - self._last_closed < grace_s
 
+    def on_end(self, method) -> None:
+        """`method(answered)` is called the moment a card ends: True, the user answered it (any answer); False, it
+        closed without one. For as long as its object lives."""
+        self._on_end.append(weakref.WeakMethod(method))
+
+    def _ended(self, answered: bool) -> None:
+        for ref in list(self._on_end):
+            method = ref()
+            if method is None:
+                self._on_end.remove(ref)
+                continue
+            try:
+                method(answered)
+            except Exception:
+                pass  # never in the way of the answer itself
+
     def _closed(self, cid: str) -> None:
         if cid in self._waiting and cid not in self._status:
             self._last_closed = time.monotonic()
@@ -372,6 +390,7 @@ class Confirms:
         self._closed(cid)
         if self._waiting.pop(cid, None) is not None and cid not in self._status:
             self._last_closed = time.monotonic()
+            self._ended(False)
         self._status.discard(cid)
         self._unclear.pop(cid, None)
         self._answers.pop(cid, None)
@@ -422,6 +441,7 @@ class Confirms:
             self._status.discard(cid)
         else:
             self._last_closed = time.monotonic()
+            self._ended(True)
         self._unclear.pop(cid, None)
         self._answers.pop(cid, None)
         loop, fut = entry

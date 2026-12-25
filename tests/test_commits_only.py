@@ -707,8 +707,11 @@ async def test_typing_waits_for_the_cursor_in_its_box_and_never_types_into_anoth
             self.focused_calls += 1
             return self.seq.pop(0) if len(self.seq) > 1 else self.seq[0]
 
-        def focus_at(self, x, y):
-            return "ran"
+        def hold_at(self, x, y):
+            return "the box"
+
+        def act_on(self, held, focus_only=False, menu=False):
+            return "focus"
 
         def input(self, kind, **a):
             self.clicks += 1

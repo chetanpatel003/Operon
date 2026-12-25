@@ -60,6 +60,7 @@ class Signals:
         self.last_event: Optional[dict] = None  # the event that paused it (kind and point; never which key)
         self.watching = False               # the shell tells us of the user's clicks and keys
         self.user_at: dict = {}             # "click" / "key" -> when the user last did it (not on Oculiz's own card)
+        self.card_event_at = -1e9          # the user's last click or key while a card held the watch (bug 114)
         self._ref: Optional[tuple] = None  # where Oculiz left the cursor
         self._acting = 0
         self._own_click: Optional[tuple] = None  # (x, y, at)
@@ -112,6 +113,8 @@ class Signals:
     def on_event(self, ev: dict) -> None:
         kind = (ev or {}).get("kind")
         if _card_up():
+            if kind in WATCH_KINDS:
+                self.card_event_at = time.monotonic()
             return  # the user answering Oculiz's card (a click on it, Enter, Esc), not taking over
         self.last_event = {k: (ev or {}).get(k) for k in ("kind", "x", "y")}  # for the trace: never which key
         if kind == "click":

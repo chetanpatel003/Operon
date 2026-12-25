@@ -15,6 +15,7 @@ menus and dropdowns (popups) are listed as they are.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 from ....same_name import fold
 from ... import platform
@@ -48,6 +49,10 @@ class Scope:
     window: dict
     already_open: set = field(default_factory=set)  # the app's other windows when the driver started
     app: str = ""
+    worked_in: set = field(default_factory=set)  # windows this task was driving before: it may go back to one (bug 118)
+    lost: dict = field(default_factory=dict)  # the task's window that went off the screen, when the look moved on from it
+    front_seen: int = 0  # the window in front at the last look
+    user_left: Callable[[], bool] | None = None  # the user went elsewhere after a card: nothing is raised over it (114)
     stuck_under: tuple | None = None  # the floating window that bringing ours forward didn't uncover (escalate.bring_forward)
     no_tree: set = field(default_factory=set)  # windows that gave no controls even when given time, look after look
     tree_misses: dict = field(default_factory=dict)  # a window -> looks in a row that were empty even given time
@@ -62,6 +67,21 @@ class Scope:
             stack = []
         others = {int(x.get("hwnd") or 0) for x in stack if _same_app(x, w) and x.get("hwnd") != w.get("hwnd")}
         return cls(window=w, already_open=others, app=str(w.get("app") or w.get("process") or ""))
+
+
+def _may_work_here(P, scope: Scope, front: int, same: list[dict]) -> bool:
+    """The task's window is gone and the look moved to a window that was open before the task began: may it be driven?
+    Bug 118 (a call ended, the chats behind it were refused). Only when the task's own window is really closed: one that
+    is minimised, hidden, on another Space or can't be read was put away by the user. Then a window the task worked in
+    before is its own; else the one in front, or the only one the app has left. Never another page of the user's
+    browser."""
+    hwnd = int(scope.window.get("hwnd") or 0)
+    try:
+        if not scope.lost or P.window_exists(scope.lost) is not False:
+            return False
+    except Exception:
+        return False
+    return hwnd in scope.worked_in or (not scope.window.get("web_root") and (hwnd == front or len(same) == 1))
 
 
 def _tagged(els: list[dict], prefix: str) -> list[dict]:
@@ -83,17 +103,24 @@ def gather(scope: Scope, timeout: float = 0.9) -> tuple[list[dict], Look, dict]:
         # read nothing. The same app's largest window now is the one being worked in: the scope follows it.
         same = [w for w in wins.stack if _same_app(w, scope.window) and _area(w) > 0]
         if same:
-            main = max(same, key=_area)
+            # one the app had open that is in front now is where the user is; else its largest
+            main = next((w for w in same if w.get("hwnd") == wins.front.get("hwnd")
+                         and w.get("hwnd") in scope.already_open), None) or max(same, key=_area)
+            scope.lost = dict(scope.window)
             scope.window = {**scope.window, **main}
             hwnd = main.get("hwnd")
     front = wins.front or {}
-    fh = int(front.get("hwnd") or 0)
+    fh = scope.front_seen = int(front.get("hwnd") or 0)
+    if main is not None and hwnd in scope.already_open and _may_work_here(
+            P, scope, fh, [w for w in wins.stack if _same_app(w, scope.window) and _area(w) > 0]):
+        scope.already_open.discard(hwnd)  # this one window; every other one of the user's stays refused
     if main is not None and fh and fh != hwnd and fh not in scope.already_open and _same_app(front, main) \
             and _area(front) >= MAIN_SIZED * _area(main):
         # Live, 19 Dec: "open a new word document..." made Document2 with Ctrl+N; every look still read Document1 (now
         # behind) and Document2 as a "dialog": twice the time, and the wrong window's controls. A window of the app's
         # own size that it opened in front is the new place of work: the scope follows it.
         scope.already_open.add(int(hwnd or 0))
+        scope.worked_in.add(int(hwnd or 0))
         scope.window = {**scope.window, **front}
         main, hwnd = front, fh
     displays = wins.displays
