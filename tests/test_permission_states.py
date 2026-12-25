@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from backend.companion import macos
+from backend.companion.engine import doctor
 
 ROOT = Path(__file__).resolve().parent.parent
 FRAMEWORKS = ("ApplicationServices", "Quartz", "AVFoundation")
@@ -77,6 +78,7 @@ loadMacPermissions().then(() => console.log(JSON.stringify({ box: box.innerHTML,
 
 def settings(tmp_path, **p) -> tuple[dict, str, str]:
     """({title: that row's HTML}, the box's heading, the banner's HTML) Settings shows for these permissions."""
+    p.setdefault("all_set", doctor.all_set(doctor.permission_rows(p)))  # as GET /api/companion/permissions sends it
     js = (ROOT / "frontend" / "extras.js").read_text(encoding="utf-8")
     part = js[js.index("  // A Mac asks the user to allow"):js.index("  async function loadCompanion()")]
     f = tmp_path / "perm.js"

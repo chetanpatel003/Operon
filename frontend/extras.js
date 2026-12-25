@@ -322,12 +322,10 @@
     let p;
     try { p = await (await fetch("/api/companion/permissions")).json(); } catch (e) { return; }
     if (!p || !p.needed) { box.hidden = true; return; }
-    const states = [p.accessibility, p.screen_recording, p.microphone].map(permState);
-    const off = states[0] === "denied" || states[1] === "denied";
-    const all = states.every((s) => s === "allowed");
+    const off = [p.accessibility, p.screen_recording].some((v) => permState(v) === "denied");
     showPermBanner(p);
     box.hidden = false;
-    box.innerHTML = `<b class="mp-h">${all ? "macOS permissions: all set" : off ? "Two quick permissions for the companion" : "macOS permissions"}</b>
+    box.innerHTML = `<b class="mp-h">${p.all_set ? "macOS permissions: all set" : off ? "Two quick permissions for the companion" : "macOS permissions"}</b>
       ${permRow(p, "accessibility", "Accessibility", "Lets the companion hear Control+O, see your clicks and point at real buttons.")}
       ${permRow(p, "screen_recording", "Screen Recording", "Lets it see your screen when you ask about it. Nothing is recorded.")}
       ${permRow(p, "microphone", "Microphone", "For push-to-talk and “Hey Oculiz”. macOS asks once; the talk key itself needs Accessibility.")}
