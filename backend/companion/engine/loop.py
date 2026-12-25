@@ -3243,6 +3243,9 @@ class Engine:
                 await self._forward()
             except Exception:
                 pass
+            if line := getattr(self.opener, "no_window", ""):  # bug 159: opened means its window is on the screen
+                self.trace.event("open", phase="no_window")
+                raise _Finish(self._result(DONE if just_open(self.goal) else FAILED, line))
             return
         if modes.acts(self.mode) and self._rebind is not None:
             await self._look_again_after_open()

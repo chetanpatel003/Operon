@@ -315,6 +315,9 @@ class Platform(Protocol):
     def browser_focus(self, window: dict) -> dict | None: ...  # bug 12: only where the keyboard is in that page, or None
     def document_text(self, window: dict, cap: int = 12000) -> str: ...  # the window's page/document, all its text
     def show_window(self, window: dict) -> bool: ...           # F2: bring a window to the front (tab_reuse)
+    # A window that isn't on the screen (other_spaces: another Space, minimised, hidden) brought onto it; True once it
+    # is seen there. Only on a platform with other_spaces (the Mac).
+    # def bring_back(self, window: dict) -> bool
     # The window of another app that is in the way of this one, over a point of it or over all of it, or None:
     # {app, title, level, floating, rect, hwnd, pid} (shared.cover_of). Read only.
     def covering(self, window: dict, point=None) -> dict | None: ...

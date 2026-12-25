@@ -173,6 +173,19 @@ def _knows_its_own(turn, d):
     return d
 
 
+def note_windows(turn, stack=None) -> None:
+    """Each window's title now: after an open, the window whose title changed is the one that opened it."""
+    if stack is None:
+        from .. import platform
+
+        try:
+            stack = platform.get().windows().stack or []
+        except Exception:
+            return
+    turn.engine_titles = {int(w.get("hwnd") or 0): str(w.get("title") or "")
+                          for w in stack if isinstance(w, dict) and w.get("hwnd")}
+
+
 async def _front_driver(turn, here: bool = False):
     """The app in front, read-only until the gate lets an action through. Never opens anything."""
     from .. import platform
@@ -234,9 +247,7 @@ async def _front_driver(turn, here: bool = False):
         turn.screen_line = private.line()  # Freefall parity, Private mode: another app is in front: no look at it
         return None
     turn.engine_front_hwnd = int(front.get("hwnd") or 0)  # the window worked in (a rebind waits for a new one)
-    # each window's title now: after an open, the window whose title changed is the one that opened it
-    turn.engine_titles = {int(w.get("hwnd") or 0): str(w.get("title") or "")
-                          for w in (getattr(wins, "stack", None) or []) if isinstance(w, dict) and w.get("hwnd")}
+    note_windows(turn, getattr(wins, "stack", None) or [])
     bundle = str(front.get("bundle_id") or front.get("process") or "")
     unread = ""
     if bdriver.supported(bundle):
@@ -376,7 +387,35 @@ def _nothing_came_up(turn, app: str) -> bool:
         return False
     return titles is not None and _opened_window(stack, app) is None \
         and all(int(w["hwnd"]) in titles for w in stack) \
-        and int((wins.front or {}).get("hwnd") or 0) == int(getattr(turn, "engine_front_hwnd", 0) or 0)
+        and (not_a_target(wins.front or {}) or int((wins.front or {}).get("hwnd") or 0)
+             == int(getattr(turn, "engine_front_hwnd", 0) or 0))
+
+
+def _elsewhere(app: str) -> Optional[dict]:
+    """The window of an app that has none on the screen: on another Space, minimised or hidden (its largest: apps keep
+    small helper windows there too). None: it has none, or this platform can't tell."""
+    from .. import platform
+
+    try:
+        P = platform.get()
+        if _opened_window(P.windows().stack, app) is not None:
+            return None
+        off = [w for w in getattr(P, "other_spaces", lambda: [])() if w.get("rect")]
+    except Exception:
+        return None
+    return _opened_window(sorted(off, key=lambda w: -w["rect"][2] * w["rect"][3]), app)
+
+
+async def _bring_back(app: str, tried: set) -> bool:
+    """That window on the screen (platform.bring_back), each one asked for once. True: it is there now."""
+    from .. import platform
+
+    w = await asyncio.to_thread(_elsewhere, app)
+    back = getattr(platform.get(), "bring_back", None)
+    if w is None or w["hwnd"] in tried or not callable(back):
+        return False
+    tried.add(w["hwnd"])
+    return bool(await asyncio.to_thread(back, w))
 
 
 async def _shows_a_window(turn, app: str, say=None) -> bool:
@@ -387,6 +426,9 @@ async def _shows_a_window(turn, app: str, say=None) -> bool:
 
     if not _nothing_came_up(turn, app):
         return True
+    tried: set = set()  # bug 159: open, with its window on another Space
+    if await _bring_back(app, tried):
+        return True
     try:
         tray = await asyncio.to_thread(apps.in_menu_bar, app)
     except Exception:
@@ -394,25 +436,28 @@ async def _shows_a_window(turn, app: str, say=None) -> bool:
     if not tray:
         if say is not None:
             await say(f"Waiting for {app[:40]} to come up.")
-        if await _wait_for_app_window(app) or not _nothing_came_up(turn, app):
+        if await _wait_for_app_window(app, tried=tried) or not _nothing_came_up(turn, app):
             return True
     turn.engine_no_window = f"{app[:40]} is open in the menu bar. It has no window for me to work in." if tray else \
-        f"I opened {app[:40]}, but it hasn't shown a window, so I've stopped."
+        f"{app[:40]} is open, but I couldn't bring its window to this screen. Go to it, then say \"continue\"." \
+        if tried else f"I opened {app[:40]}, but it hasn't shown a window, so I've stopped."
     return False
 
 
-async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> bool:
+async def _wait_for_app_window(app: str, limit_s: Optional[float] = None, tried: Optional[set] = None) -> bool:
     """An app just opened that hasn't shown a window in front yet: wait for its window anywhere (behind, on another
     monitor), up to limit_s. True once it's there (the rebind then brings it forward)."""
     from .. import platform
 
-    t_end = time.monotonic() + (APP_WAIT_S if limit_s is None else limit_s)
+    t_end, tried = time.monotonic() + (APP_WAIT_S if limit_s is None else limit_s), set() if tried is None else tried
     while time.monotonic() < t_end:
         try:
             if _opened_window(platform.get().windows().stack, app) is not None:
                 return True
         except Exception:
             return False
+        if await _bring_back(app, tried):
+            return True
         await asyncio.sleep(0.5)
     return False
 
@@ -455,7 +500,7 @@ async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: 
         if turn is not None and time.monotonic() - t0 > BEHIND_AFTER_S:
             stack = getattr(wins, "stack", None)
             if (want[0] == "browser" and _opened_behind(turn, stack)) \
-                    or (want[0] == "app" and _opened_window(stack, want[1])):
+                    or (want[0] == "app" and (_opened_window(stack, want[1]) or _elsewhere(want[1]))):
                 return False  # it is up, behind: no use waiting longer, it is brought forward
         await asyncio.sleep(0.25)
     return False
@@ -584,7 +629,7 @@ def _bring_forward_what_opened(turn, browser: bool = False) -> None:
             return
 
 
-async def _forward_opened(turn) -> None:
+async def _forward_opened(turn, say=None) -> None:
     """Speed: opening was the whole task ("open gmail"). What opened comes to the front, briefly waited for; no window
     is readied for driving (that is _rebind's job, when the task goes on)."""
     if DRIVER_FACTORY is not None:
@@ -595,9 +640,12 @@ async def _forward_opened(turn) -> None:
     if getattr(turn, "engine_reused", False):
         turn.engine_reused = False
         return  # an app already open was brought forward by use_open
-    if before and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want, turn=turn):
+    if (before or want[0] == "app") and await _wait_for_new_front(before, limit_s=FORWARD_WAIT_S, want=want, turn=turn):
         turn.engine_opened_app = ""
         return
+    if want[0] == "app" and not await _shows_a_window(turn, want[1], say):
+        turn.engine_opened_app = ""
+        return  # engine_no_window says why
     _bring_forward_what_opened(turn, browser=want[0] == "browser")
 
 
@@ -659,7 +707,8 @@ async def _rebind(turn, host, mode: Mode, say=None):
     turn.engine_opened_kind = ""
     reused = bool(getattr(turn, "engine_reused", False))
     turn.engine_reused = False
-    if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want, turn=turn):
+    if DRIVER_FACTORY is None and (before or want[0]) and not reused \
+            and not await _wait_for_new_front(before, want=want, turn=turn):
         if want[0] == "app" and not await _shows_a_window(turn, want[1], say):
             turn.engine_opened_app = ""
             return None
@@ -973,8 +1022,14 @@ class OpenHost:
         if not addr:
             self.turn.engine_opened_kind = "browser"  # the rebind waits for a browser window, not just any new one
             self.turn.engine_opened_url = page  # and, of several, takes the one that shows this page
+        await self._before_it_opens()
         res = await act_mod.act(self.turn, self.host, act_mod.Action("open_url", {"url": url}), profile=PROFILE_NAME)
         return "ok" if res.ok else str(res.status)
+
+    async def _before_it_opens(self) -> None:
+        """With nothing of the user's in front no look noted what is on the screen: noted now, to tell what comes up."""
+        if not getattr(self.turn, "engine_front_hwnd", 0):
+            await asyncio.to_thread(note_windows, self.turn)
 
     async def _installed_app_for(self, url: str):
         """(app name, address) when the page's service has its app installed and the user's words don't ask for the
@@ -1021,6 +1076,8 @@ class OpenHost:
             shown = bool(P.show_window(w))  # restored if minimised (both platforms' show_window)
         except Exception:
             shown = False
+        if not shown and w.get("minimized"):
+            return False  # still not on the screen: opened as any app is
         self.turn.engine_opened_hwnd = int(w.get("hwnd") or 0)  # the window to work in (_front_driver)
         self.turn.engine_opened_shown = shown
         self.turn.engine_reused = True  # the rebind doesn't wait for a new window: none is coming
@@ -1037,6 +1094,7 @@ class OpenHost:
         if self.use_open(name):
             self.reused = True  # its window came forward as it was: nothing new was opened (the engine says so)
             return "ok"
+        await self._before_it_opens()
         self.turn.engine_opened_app = name  # the rebind finds its window if Windows keeps it behind
         reason = await launch_app(self.turn, self.host, name, profile=PROFILE_NAME, user_asked=named)
         return "ok" if not reason else reason
@@ -1207,7 +1265,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
-                 rebind=lambda: _rebind(turn, host, mode, ui.say), forward=lambda: _forward_opened(turn),
+                 rebind=lambda: _rebind(turn, host, mode, ui.say), forward=lambda: _forward_opened(turn, ui.say),
                  files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
                  jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host),
                  direct=lambda call, named: direct_mod.run(call, turn, host, named=named), office=office)
