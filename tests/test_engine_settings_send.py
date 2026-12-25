@@ -13,6 +13,7 @@ from backend.companion.engine.direct import Call, Outcome
 from backend.companion.engine.instant import Memory, match
 from backend.companion.engine.loop import DONE, Engine
 from backend.companion.engine.modes import Mode
+from backend.companion.engine.nowindow import NoWindow
 from backend.companion.engine.planner import ScriptedPlanner
 from backend.companion.platform import recipes, settings_pages
 from tests.engine_fakes import DirectActor, RecHost
@@ -299,7 +300,7 @@ async def test_the_app_opens_first_or_its_site_in_the_browser(acting, monkeypatc
             return "ok"
 
     monkeypatch.setattr(loop, "APP_HERE", lambda name: here)
-    d = FakeDriver([Screen("n", [FakeControl("textbox", "Notes")], where="Notepad", title="Notepad")], lane=Lane.DESKTOP)
+    d = NoWindow()  # bug 44: with a window in front the planner looks at it first (test_app_first_after_source.py)
     host = RecHost()
     await Engine(goal=ASK, driver=d, planner=ScriptedPlanner(['done "ok"\n']), host=host, actor=DirectActor(d), mode=Mode.DRIVE,
                  opener=Opener()).run()
