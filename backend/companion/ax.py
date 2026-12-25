@@ -1027,6 +1027,21 @@ def raise_window(pid: int, rect, title: str = "", timeout: float = 0.8) -> bool:
     return bool(_run(lambda: _raise_window(pid, rect, title), timeout))
 
 
+def is_active(pid: int, timeout: float = 0.3) -> bool | None:
+    """The app is the active one, as it says itself (read only); None when it can't be read."""
+    got = _run(lambda: _attr(_app(pid), "AXFrontmost"), timeout) if pid > 0 else None
+    return None if got is None else bool(got)
+
+
+def make_active(pid: int, timeout: float = 0.3) -> bool:
+    """An app made the active one, none of its windows raised."""
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    return bool(_run(lambda: AXUIElementSetAttributeValue(_app(pid), "AXFrontmost", True) == 0, timeout))
+
+
 def _equal(a, b) -> bool:
     try:
         from CoreFoundation import CFEqual

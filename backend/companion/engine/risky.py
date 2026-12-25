@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from ...same_name import either
+from ...same_name import both, either
 
 # Stems, matched at a word start (so "Sender" and "Payments" count, "Display" doesn't).
 _STEMS = (
@@ -21,6 +21,11 @@ _STEMS = (
 _RISKY = re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(s) for s in _STEMS) + r")", re.IGNORECASE)
 _BACKS_OUT = re.compile(r"^\s*(?:cancel|no|not now|close|back|dismiss|keep|don'?t\s+\w+|never\s?mind)\s*$",
                         re.IGNORECASE)
+
+
+def backs_out(name: str) -> bool:
+    """The whole name says it only backs out ("Cancel", "Close", "Not now"), however its invisible marks are read."""
+    return both(lambda n: bool(_BACKS_OUT.match(n)), name or "")
 
 
 def risky_name(name: str) -> bool:

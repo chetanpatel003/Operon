@@ -355,6 +355,8 @@ class MacPlatform:
 
             from .. import ax
 
+            if self._on_top_not_active(window, pid) and self._activated(window, pid):
+                return True
             raised = ax.raise_window(pid, *self._now(window))
             app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
             if not (app is not None and app.activateWithOptions_(2)) and not raised:  # ...IgnoringOtherApps
@@ -368,6 +370,37 @@ class MacPlatform:
             return True
         except Exception:
             return False
+
+    def _on_top_not_active(self, window: dict, pid: int) -> bool:
+        """Bug 64: no window is over this one, and it is its app's first, but another app is the active one. A window
+        of an app that is active already is raised as before (a browser's page gets the keyboard back that way)."""
+        from .. import ax, macos
+
+        hwnd, stack = int(window.get("hwnd") or 0), self.windows().stack
+        mine = next((w for w in stack if hwnd and w.get("hwnd") == hwnd), None)
+        if mine is None or ax.is_active(pid) is not False:
+            return False
+        x, y, w, h = mine["rect"]
+        for o in stack[:stack.index(mine)]:
+            if macos.main_window(o, stack).get("hwnd") == hwnd:
+                continue  # a strip an app keeps over the top of its own window
+            ox, oy, ow, oh = o["rect"]
+            if o.get("pid") == pid or (ox < x + w and x < ox + ow and oy < y + h and y < oy + oh):
+                return False
+        return True
+
+    def _activated(self, window: dict, pid: int) -> bool:
+        """The app made active, with nothing raised: True once it is, with this window in front."""
+        from .. import ax
+
+        ax.make_active(pid)
+        end = time.monotonic() + SHOW_WAIT_S
+        while True:
+            if ax.is_active(pid) and int((self.windows().front or {}).get("hwnd") or 0) == int(window.get("hwnd") or 0):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.03)
 
     def document_text(self, window: dict, cap: int = 12000) -> str:
         """The whole text of the window's document or page. TODO(Mac, Chetan): the AXWebArea's or AXTextArea's text

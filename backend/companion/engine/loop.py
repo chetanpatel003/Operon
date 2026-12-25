@@ -831,6 +831,7 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
     return f"click @{hits[0].ref}" if len(hits) == 1 else line
 
 
+OWN_CARD = frozenset({"end", "pay", "order"})  # commits.py's kinds whose card is never reworded as a send
 OWN_KEY_LINE = "Force quitting, logging out and locking are yours to do: I don't press those keys."
 
 PLANNER_MISTAKES = frozenset({"invented_value", "check:off_window", "check:no_such_control", "check:control_disabled",
@@ -2493,6 +2494,7 @@ class Engine:
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
             verdict = Verdict(ALLOW, "search_enter")  # live, 18 Dec: WhatsApp's search asked "Press Enter?" as if it sent
         else:
+            self.safety.look_is_old = self._stale
             verdict = await self.safety.assess(cmd, ctl, self._obs, self.mode, self.request, use_model=use_model)
         if verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
@@ -3149,7 +3151,9 @@ class Engine:
                 self._miss("check_failed")
                 raise _Replan()
         confirmed = False
-        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES:
+        # bug 119: a card for a press that ends, pays or orders keeps its own words, also when the key is Enter
+        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES \
+                and self.safety.commit_of(cmd, ctl, self._obs, self.request) not in OWN_CARD:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
             msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
             if msg is not None and not msg.to and self._chat:
