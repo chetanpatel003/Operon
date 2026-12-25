@@ -43,6 +43,8 @@ from .planner import MAX_LINES, PlanRequest, PlannerError
 from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict, _app as app_of
 
 TEXT_KINDS = frozenset({CommandKind.TYPE, CommandKind.KEY})  # the lines that put text in (a key line can paste)
+CLICKS = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT})
+GONE = frozenset({"off_window", "no_such_control"})  # a refused click whose control is not where it was (bug 40)
 # a done line saying text was written by this task
 WROTE_CLAIM = re.compile(r"\b(wrote|written|typed|drafted|composed|filled (it |them |the \w+ )?in|"
                          r"(added|entered|put|inserted) (the |a |an |some |your |this )?(text|note|letter|line|lines|"
@@ -986,6 +988,7 @@ class Engine:
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
+        self._last_press: Optional[tuple] = None  # the click that went through last, with nothing done since (bug 40)
         self._failed: dict[tuple, tuple[int, str]] = {}  # actions that failed, by control: never repeated blindly
         self._trail: list[str] = []  # item 5: the steps taken, by control name (never a typed value)
         self._recipe: Optional[dict] = None  # item 5: a way that worked here before, shown to the planner
@@ -3113,6 +3116,10 @@ class Engine:
             self.tasks.add_command(what, cmd.kind.value, tasks_mod.REFUSED, verdict.rule)
             await self.host.say(verdict.card)
             raise _Finish(self._result(REFUSED, verdict.card))
+        over = getattr(self.driver, "press_is_over", None)
+        if cmd.kind in CLICKS and callable(over) and modes.acts(self.mode) and await over(cmd, self._obs):
+            self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, "press_is_over")
+            self._went_through(what, cmd)
         if self._ledger.pending():
             # item 2: what the last action should have left is read back BEFORE the next one runs (the Enter or the
             # Send after typing would clear the field, and a wrong value must never be sent)
@@ -3232,6 +3239,9 @@ class Engine:
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
+        again = not res.ok and cmd.kind in CLICKS and key == self._last_press and res.reason in GONE
+        if res.ok and (res.changed is False or cmd.kind not in READ_ONLY_KINDS):
+            self._last_press = key if cmd.kind in CLICKS and res.changed is not False else None
         self._address_key = clip.to_address(cmd)
         if res.ok and not unsent:  # a send that left its message in the box didn't run as asked
             self._ran_as_asked()
@@ -3279,6 +3289,9 @@ class Engine:
             entry.state = tasks_mod.SKIPPED
             self.trace.event("confirm", rule="gate", answer="no")
             raise _Finish(self._result(DECLINED, "I stopped there. Nothing else changed."))
+        if again and not getattr(self.driver, "covered", None):
+            entry.state = tasks_mod.SKIPPED
+            self._went_through(what, cmd)
         if not res.ok:
             self._failed[key] = (tries[0] + 1, str(res.reason or ""))
             there = str(getattr(self.driver, "at_point", "") or "")
@@ -3364,6 +3377,16 @@ class Engine:
                 self.trace.event("learned", place=self._place, steps=len(rec["steps"]))
         except Exception:
             pass
+
+    def _went_through(self, what: str, cmd: Command) -> None:
+        """Bug 40: this click went through a moment ago, and what it was made on is gone: that is what it did, not a
+        failure. Live, 24 Dec: the second "leave call" was told as "DIDN'T WORK, do it another way" with the call over.
+        Once for each click that went through; the next look decides."""
+        self._last_press = None
+        self.trace.event("line", ok=False, reason="press_is_over", kind=cmd.kind.value)
+        self._answers.append(f'"{what[:80]}" WAS NOT PRESSED AGAIN: the first press went through, and it is not there to '
+                             "press now. Look at what the screen shows and go on from that.")
+        raise _Replan()
 
     def _miss(self, why: str) -> None:
         """Item 3: the cheap model plans first; after ESCALATE_AFTER misses (a failed action, a check that didn't hold,

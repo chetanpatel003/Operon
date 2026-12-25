@@ -400,7 +400,8 @@ class Safety:
                 return v  # its rule and card stay: the engine words a send's card with the message and the person
             # A commit a fast rule let through (live, 23 Dec: Enter in WhatsApp's box sent with no card): it asks
             return Verdict(CONFIRM, f"commit:{kind}", commits.card_line(kind, target_name(cmd, ctl, obs) if obs is not None
-                                                                         else "", _app(obs) if obs is not None else ""),
+                                                                         else "", _app(obs) if obs is not None else "",
+                                                                         commits.session_of(obs)),
                            v.risk, v.ms, v.source)
         if v.action != CONFIRM:
             return v
