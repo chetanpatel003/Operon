@@ -23,6 +23,7 @@ Nothing here touches the OS, a browser or a model: the seams are the Driver, the
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import logging
 import time
@@ -32,6 +33,7 @@ from typing import Callable, Optional, Protocol, Sequence
 from .. import profiles
 from .. import scope as gate_scope
 from .. import tasks as tasks_mod
+from ..engine import refind
 from . import detect, errors, scope as scope_mod, tiers, translator
 from . import verify as verify_mod
 from .decide import DecideError, DecideReply, DecideRequest, Decider, history_line, redacted
@@ -292,6 +294,20 @@ class _Undo:
     label: str
 
 
+def _same_control(ctl: Control, seen: Observation, now: Observation, same: Optional[Control]) -> bool:
+    """`same`, with `ctl`'s number on a newer look, is `ctl`, and not the next row's (bug 18's rule, as the engine's)."""
+    return same is not None and (same.role, same.name) == (ctl.role, ctl.name) and refind.still(ctl, seen, now, same)
+
+
+def _meant(cmd: Command, ctl: Control, seen: Observation, now: Observation) -> Optional[Control]:
+    """The control the model meant by `cmd` on the look `seen`, on the look `now`; None when that isn't certain."""
+    same = now.control(ctl.ref)
+    if _same_control(ctl, seen, now, same):
+        return same
+    cursor = refind.cursor_in(now, None) if cmd.kind == CommandKind.TYPE and refind.is_box(ctl) else None
+    return refind.again(ctl, seen, now, cursor)
+
+
 class Autopilot:
     def __init__(self, *, goal: str, driver, decider: Decider, host: Host, limits: TaskLimits = TaskLimits(),
                  scope: Optional[scope_mod.TaskScope] = None, clock: Callable[[], float] = time.monotonic,
@@ -323,7 +339,7 @@ class Autopilot:
         self._blank_handled = False     # F268: a blank window at the start: code opens the named site (once)
         self._fresh = None              # H3: (observation, when) of the last verify's look, for the next step
         self._phase: dict = {}          # H3: this step's ms per phase (observe, decide, verify) for the trace
-        self._queue: list = []          # H3: the reply's later commands, each with the (role, name) its ref showed
+        self._queue: list = []          # H3: the reply's later commands, each with its control and the look it was on
         self._recent: list[tuple] = []  # R9.3: the model's last commands, as (kind, target)
         self._paused_s = 0.0
         self._t0 = 0.0
@@ -509,14 +525,15 @@ class Autopilot:
         if self._stopped():
             return TaskResult(STOPPED_STATE, errors.STOPPED, errors.line(errors.STOPPED), self.n), None, None, ""
         while self._queue:
-            # H3: the reply's next command, on the look the last step's verify took; a ref must still show the control
-            # the model saw (same role and name), else the rest goes and the model looks again
-            cmd, seen = self._queue.pop(0)
-            if cmd.ref is not None:
-                now = obs.control(cmd.ref)
-                if now is None or (now.role, now.name) != seen:
+            # H3: the reply's next command, on the look the last step's verify took. Its control is the one the model
+            # meant, found there by what it is (bug 54); when that isn't certain the rest goes and the model looks again
+            cmd, ctl, seen = self._queue.pop(0)
+            if ctl is not None:
+                now = _meant(cmd, ctl, seen, obs)
+                if now is None:
                     self._queue = []
                     break
+                cmd = dataclasses.replace(cmd, ref=now.ref)
             self._phase["chained"] = True
             return cmd, Tier.READ, None, ""
         t_dec = self.clock()
@@ -551,11 +568,9 @@ class Autopilot:
             ctl = obs.control(c.ref) if c.ref is not None else None
             if c.ref is not None and ctl is None:
                 break
-            self._queue.append((c, (ctl.role, ctl.name) if ctl is not None else None))
+            self._queue.append((c, ctl, obs))
         if cmd.kind == CommandKind.CLICK_AT and obs.image is not None and cmd.x is not None and cmd.y is not None:
             # H2: the model answers in the screenshot's pixels; the contract's click_at is in logical points
-            import dataclasses
-
             x, y = obs.image.to_logical(cmd.x, cmd.y)
             cmd = dataclasses.replace(cmd, x=x, y=y)
         return cmd, Tier.READ, reply, ""
@@ -884,7 +899,7 @@ class Autopilot:
             return _Attempt("failed", first.reason, ctl or found, line=_no_retry_line(cmd, ctl or found, ran))
         elif found is not None and found.ref != cmd.ref and _plain_click_target(found):
             steps = [Command(CommandKind.CLICK, ref=found.ref)]
-        elif now is not None and "focused" in now.state and _plain_click_target(now):
+        elif _same_control(ctl, obs, fresh, now) and "focused" in now.state and _plain_click_target(now):
             steps = [Command(CommandKind.KEY, key="Enter")]  # lands on this button, nothing else
         else:
             return _Attempt("failed", first.reason, ctl, line=_no_retry_line(cmd, ctl, ran))
