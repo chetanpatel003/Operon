@@ -68,6 +68,16 @@ class Typed:
             or bool(commits._NOT_SEND_FIELD.search(name)) or commits.looks_like_address(self.text or "")
 
 
+    @property
+    def goes(self) -> bool:
+        """A search box, or one that goes somewhere (an address bar, a file name, a box with a web address typed)."""
+        from .. import commits
+
+        name = visible(self.ctl.name or "").strip()
+        return (self.ctl.role or "").lower() in ("searchbox", "search field") or bool(_SEARCH.match(name)) \
+            or bool(commits._GOES.search(name)) or commits.looks_like_address(self.text or "")
+
+
 _SEARCH = re.compile(r"^(?:search|find|filter|look\s+up)\b", re.I)
 
 
@@ -126,8 +136,9 @@ def to_someone(name: str, words: str, obs: Optional[Observation]) -> bool:
 
 
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:
-    """Enter right after typing in a search box: it searches, it never sends."""
-    return cmd.kind == CommandKind.KEY and cmd.key == "Enter" and typed is not None and typed.search
+    """Enter right after typing in a search box or a web address: it searches or goes there, and never sends. Not in an
+    "Email address" or a "Subject": those are a form's own boxes too, and Enter there can send the form or order (130)."""
+    return cmd.kind == CommandKind.KEY and cmd.key == "Enter" and typed is not None and typed.goes
 
 
 def _box(obs: Observation, typed: Optional[Typed]) -> Optional[Control]:

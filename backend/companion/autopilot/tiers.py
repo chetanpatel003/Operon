@@ -540,6 +540,11 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
                              email=kind == CommandKind.KEY and commits.writes_email(obs)
                              and (not focused or focused[1].lower() not in commits._SEARCH_ROLES),
                              alone=sum("focused" in c.state for c in obs.controls) == 1)
+    if not got and kind == CommandKind.KEY and command.key in commits.SEND_KEYS and focused \
+            and focused[1].lower() in commits._TEXT_BOXES and commits.ordinary_box(focused[0], obs.where or "") \
+            and not commits.looks_like_address(value) and not commits.writes_email(obs) and commits.order_buttons(obs) \
+            and not commits.ai_screen(obs):
+        return commits.ORDER  # bug 130: Enter may press that button. There is no model here to ask (the engine has one)
     return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
 
 
