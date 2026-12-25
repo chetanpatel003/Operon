@@ -298,8 +298,12 @@ def _unplaced(name: str, role: str, scope, live: bool) -> bool:
         return False
     if risky.backs_out(n) or n.lower() in _PAD or attach_only(n):
         return False
-    if n.isascii() and any(rx.match(_LEAD.sub("", n)) for rx in (_DEPENDS, risky._RISKY)):
-        return False  # at its start, as English words a button: "Kirim link" (send link) has one further on
+    start = _LEAD.sub("", n)
+    if n.isascii() and any(m and not start[m.end():m.end() + 1].isalnum()
+                           for m in (_DEPENDS.match(start), risky._RISKY.match(start))):
+        # the whole first word, as English words a button: "Kirim link" (send link) has one further on, and "Confirmar"
+        # and "Poster" only begin like one (_RISKY holds stems)
+        return False
     return commit_label(n) or not (asked_send._SEARCH.match(n) or _their_chat(n, getattr(scope, "request", "") or ""))
 
 

@@ -187,6 +187,24 @@ async def test_the_press_after_typing_a_search_makes_no_call_and_the_next_one_do
     assert len(asked) == 1 and "Küldés" in asked[0] and len(cards) == 1
 
 
+# Names that begin like an English word a rule reads and aren't it (Spanish, French, German, Uzbek; the last row begins
+# like the words of the search, attach, back-out and number-pad rules).
+STEMS = ["Confirmar", "Confirmer", "Poster", "Sende", "Transferir", "Buyurtma", "Formatieren", "Orderbevestiging",
+         "Finden", "Filtern", "Uploaden", "Attacher", "Backen", "Closen", "Addieren", "Clearen", "Nochmal", "Keepen"]
+
+
+@pytest.mark.parametrize("name", STEMS)
+@pytest.mark.parametrize("goal", [GOAL, "submit the form", "order a pizza", "pay the electricity bill"])
+def test_a_name_that_only_begins_like_a_word_we_know_is_unplaced(name, goal):
+    sc = build(goal)
+    assert commits.of_press(name, "button", sc) or commits.unplaced(name, "button", sc)
+
+
+@pytest.mark.parametrize("name", ["Share", "Add to Cart", "Continue", "Confirm", "Reply", "Order history", "Post office"])
+def test_a_whole_english_word_is_placed_as_before(name):
+    assert not commits.unplaced(name, "button", build(GOAL))
+
+
 @pytest.mark.parametrize("goal", ["open the settings of Orbix", "find a blue mug"])
 async def test_a_task_that_commits_to_nothing_makes_no_call(goal):
     cards, pressed, asked, _e = await run(["click @1\n", END], [screen(B("button", "Küldés"))], goal=goal)
