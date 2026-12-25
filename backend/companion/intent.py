@@ -201,18 +201,13 @@ def action_in_words(text: str) -> str:
     return m.group(1).lower() if m and _IN_WORDS.search(text or "") else ""
 
 
-def screen_thing(text: str) -> bool:
-    """The words name a thing on the screen ("this page", "that link", "the address", "send it"), whatever the verb."""
-    return bool(_ON_SCREEN_THING.search(text or ""))
-
-
 def action_on_screen(text: str) -> str:
     """"copy that address", "open this link": the verb, when what to copy
     or open is on the screen; "" otherwise."""
     m = _ACT_VERB.search(text or "")
     if not m or action_in_words(text):
         return ""
-    return m.group(1).lower() if screen_thing(text) else ""
+    return m.group(1).lower() if _ON_SCREEN_THING.search(text or "") else ""
 
 
 # F16: sending something to someone ("reply to Priya", "email Sam the report"): an
