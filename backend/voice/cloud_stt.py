@@ -22,6 +22,13 @@ MAX_TERMS, MAX_TERM = 40, 48
 CLEAR_CONFIDENCE = 0.6   # Deepgram's own confidence for the words; below it the line isn't "clear" (as Whisper's odds)
 _COOLDOWN_S = 60.0       # after the server is unreachable, Whisper for this long (no 6 s wait on every turn)
 _down_until = 0.0
+# The languages the server's model (nova-3, general) takes, by two-letter code: every one on Deepgram's own page,
+# https://developers.deepgram.com/docs/models-languages-overview, read 25 Dec 2026. A language it refuses fails the
+# call and puts the server aside for _COOLDOWN_S, so Settings offers no new one that isn't here (hearing.choices).
+LANGUAGES = frozenset(
+    "ab af ak am ar as az be bg bn bs ca cs cy da de dv el en es et eu fa fi fr fy gl gu ha he hi hr hu hy id is it ja "
+    "ka kk kn ko ks ky lg lt lv mk ml mn mr ms ne nl no nr or pa pl ps pt ro ru rw sd si sk sl sq sr sv sw ta te th tl "
+    "tn tr ug uk ur uz ve vi xh yo zh zu".split())
 
 
 @dataclass

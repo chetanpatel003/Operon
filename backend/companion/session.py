@@ -357,7 +357,7 @@ def heard(audio, hint_words: list[str] | None = None) -> tuple[str, bool]:
     model = stt._get_model()
     with priority.interactive():
         segments, _info = model.transcribe(
-            audio, language=lang, vad_filter=True, **stt.FAST,
+            audio, language=hearing.whisper_language(chosen), vad_filter=True, **stt.FAST,
             initial_prompt=hearing.prompt(list(hint_words or []), style_line),
         )
         segs = list(segments)
