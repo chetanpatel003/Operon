@@ -221,7 +221,7 @@ async def test_step_done_check_sends_the_planner_back_when_the_model_says_not_ye
     eng = Engine(goal="write a", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d), quick=qd,
                  limits=EngineLimits(max_looks=2))
     res = await eng.run()
-    assert len(plan.requests) == 2 and qd.asked[0][0] == quick.STEP_DONE
+    assert len(plan.requests) == 2 and [k for k, _t in qd.asked if k != quick.KIND][0] == quick.STEP_DONE
     assert res.outcome in (DONE, "limit")
 
 

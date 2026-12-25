@@ -329,12 +329,52 @@ class Safety:
         self.look_is_old = False  # a step was taken since the look being judged: where the keyboard is may have changed
         self._scope: Optional[TaskScope] = None
         self._scope_goal: Optional[str] = None
+        self._kinds: dict = {}  # request -> what the quick check says it commits to (bug 123)
         self._scores: dict = {}  # (action, target, app, goal) -> the risk model's answer, this engine's tasks only
 
     def scope(self, goal: str) -> TaskScope:
         if self._scope is None or self._scope_goal != goal:
             self._scope, self._scope_goal = build_scope(goal), goal
+            self._commits_to(self._kinds.get(goal, ""))
         return self._scope
+
+    def _commits_to(self, kind: str) -> None:
+        import dataclasses
+
+        from .. import commits
+
+        got = {"send": commits.SEND, "submit": commits.SUBMIT, "order": commits.PAY, "pay": commits.PAY}.get(kind)
+        if got:  # as a request whose own words say it: an order is paid for (commits.words_kinds), and scope's groups
+            group = "pay" if got == commits.PAY else "send"
+            self._scope = dataclasses.replace(self._scope, kinds=frozenset({got}),
+                                              commits=self._scope.commits | {group})
+
+    def request_is(self, goal: str, kind: str) -> None:
+        """The quick check's answer for the user's request (quick.KINDS): it only ever adds to what the words say."""
+        self.scope(goal)
+        self._kinds[goal] = kind
+        self._commits_to(kind)
+
+    def knows_kind(self, goal: str) -> bool:
+        """What the request commits to is settled: its own words say it, or the quick check has answered."""
+        from .. import commits
+
+        return goal in self._kinds or bool(commits.task_kinds(self.scope(goal)) & commits.ASKS)
+
+    def kind_matters(self, cmd: Command, ctl: Optional[Control], obs: Observation, goal: str, *,
+                     searched: bool = False) -> bool:
+        """This step would ask, or be checked (tiers.unplaced), if the request sent, submitted, ordered or paid.
+        `searched`: the step before typed in a search box (loop._may_send_unnamed)."""
+        was = self.scope(goal)
+        try:
+            for kind in ("send", "submit", "pay"):
+                self._scope = was
+                self._commits_to(kind)
+                if self.commit_of(cmd, ctl, obs, goal) or not searched and tiers.unplaced(cmd, obs, self._scope):
+                    return True
+            return False
+        finally:
+            self._scope = was
 
     def allow_app(self, goal: str, app: str) -> None:
         """E7: an instant `open <app>`: the user named this app in their own words, so it's in the task's scope."""

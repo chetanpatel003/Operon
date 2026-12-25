@@ -26,6 +26,7 @@ from ..same_name import both, either, in_words, readings, visible
 
 SEND, SUBMIT, ORDER, PAY, END = "send", "submit", "order", "pay", "end"
 KINDS = (SEND, SUBMIT, ORDER, PAY, END)
+ASKS = frozenset({SEND, SUBMIT, ORDER, PAY})  # what a request can commit to; ending a call asks only on a call's screen
 
 # END's words. What a live session is called, and the verbs that leave or end one. A bare "Leave", "End" or "Hang up"
 # is an END only on a screen that is a live session (live_session); "Leave page" or "Exit" on a form never is.
@@ -195,7 +196,7 @@ def task_kinds(scope, words=()) -> set:
     extra = words_kinds(" ".join(str(w or "") for w in ((words,) if isinstance(words, str) else words or ())))
     req = getattr(scope, "request", None)
     if isinstance(req, str) and req.strip():
-        return words_kinds(req) | extra
+        return words_kinds(req) | extra | set(getattr(scope, "kinds", ()) or ())
     out = set(extra)
     for r in getattr(scope, "rules", ()) or ():  # the gate's scope (scope.py): rules with an action
         a = str(getattr(r, "action", "") or "")
@@ -283,7 +284,7 @@ def unplaced(name: str, role: str = "", scope=None, *, live: bool = False) -> bo
     the send in a language no list has ("Küldés"). Not one: a name a rule knows as a commit or as none (Cancel, Attach,
     Search, a number pad's key), one that starts with an English word the rules read and don't count as a commit (Share,
     Continue, Add to Cart: the user, 23 Dec), the chat of the person the task names, a link, a row, a box or a tab."""
-    if (role or "").lower().strip() in NOT_BUTTONS or not task_kinds(scope) & {SEND, SUBMIT, ORDER, PAY}:
+    if (role or "").lower().strip() in NOT_BUTTONS or not task_kinds(scope) & ASKS:
         return False
     return bool(either(lambda n: _unplaced(n, role, scope, live), name))
 

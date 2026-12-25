@@ -40,7 +40,8 @@ async def run(replies, screens, answer=True, confirm=True, mode=Mode.DRIVE, goal
     d, host = FakeDriver(screens, lane=lane), RecHost(confirm=confirm)
     if before:
         before(d)
-    s = quick.ScriptedQuick({quick.PRESS: answer, quick.STEP_DONE: True, quick.DO_IT: False, quick.RISK: 0.0}, delay)
+    s = quick.ScriptedQuick({quick.PRESS: answer, quick.STEP_DONE: True, quick.DO_IT: False, quick.RISK: 0.0,
+                             quick.KIND: "none"}, delay)
     e = Engine(goal=goal, driver=d, planner=ScriptedPlanner(replies), host=host, actor=actor(d), mode=mode,
                quick=s if q else None)
     try:
