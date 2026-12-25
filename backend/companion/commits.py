@@ -278,6 +278,46 @@ def _press(name: str, role: str, scope, live: bool, words) -> str:
     return ""
 
 
+def unplaced(name: str, role: str = "", scope=None, *, live: bool = False) -> bool:
+    """Bug 122: in a task that sends, submits, orders or pays, a button whose words no rule here can place: it may be
+    the send in a language no list has ("Küldés"). Not one: a name a rule knows as a commit or as none (Cancel, Attach,
+    Search, a number pad's key), one that starts with an English word the rules read and don't count as a commit (Share,
+    Continue, Add to Cart: the user, 23 Dec), the chat of the person the task names, a link, a row, a box or a tab."""
+    if (role or "").lower().strip() in NOT_BUTTONS or not task_kinds(scope) & {SEND, SUBMIT, ORDER, PAY}:
+        return False
+    return bool(either(lambda n: _unplaced(n, role, scope, live), name))
+
+
+def _unplaced(name: str, role: str, scope, live: bool) -> bool:
+    from .engine import asked_send, risky
+    from .engine.safety import _DEPENDS, _PAD
+    from .gate import attach_only, commit_label
+
+    n = _clean(name)
+    if not _has_words(n) or of_words(n) or _press(n, role, scope, live, ()):
+        return False
+    if risky.backs_out(n) or n.lower() in _PAD or attach_only(n):
+        return False
+    start = _LEAD.sub("", n)
+    if n.isascii() and any(m and not start[m.end():m.end() + 1].isalnum()
+                           for m in (_DEPENDS.match(start), risky._RISKY.match(start))):
+        # the whole first word, as English words a button: "Kirim link" (send link) has one further on, and "Confirmar"
+        # and "Poster" only begin like one (_RISKY holds stems)
+        return False
+    return commit_label(n) or not (asked_send._SEARCH.match(n) or _their_chat(n, getattr(scope, "request", "") or ""))
+
+
+def _their_chat(name: str, request: str) -> bool:
+    """The name is the person's the task sends to and nothing else: "Tarun", "Tarun Sharma" for "send hi to Tarun". Not
+    "Wyślij do Tarun" or "Tarun'a gönder", which say send in words no rule knows."""
+    from .gate import _TO_NAME
+
+    first, *rest = name.split()
+    who = {m.group(1).split()[0].lower() for m in _TO_NAME.finditer(request)}
+    named = all(w[0].isupper() and (len(w) == 1 or not w.isupper()) for w in rest)
+    return len(first) >= 3 and first.lower() in who and named
+
+
 # An AI assistant's prompt box: Enter there asks the assistant, like a search; it sends nothing to a person (live, 23
 # Dec: "open claude.ai and ask it ..." stopped at "Send what's typed in Write your prompt to Claude?")
 _AI_NAMES = r"claude|chat\s*gpt|gemini|copilot|perplexity|grok|meta\s+ai|deepseek|mistral|le\s+chat|bard|oculiz"
