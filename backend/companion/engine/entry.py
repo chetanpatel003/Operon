@@ -1164,7 +1164,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
             key = settings_pages.match(direct_mod.clean(words), inside=True)  # "go to storage", in the Settings window
             if key:
                 inst = instant_mod.Instant("settings", commands=(direct_mod.Call("page", key),), text=key)
-    backup = inst if inst is not None and inst.kind in instant_mod.BACKUP else None
+    backup = inst if instant_mod.is_backup(inst) else None
     inst = None if backup is not None else inst  # opening is the planner's: the rule waits in case it can't be reached
     # what is done in the background (a player's controls, a setting, a song in the Spotify app) needs no window:
     # never choose or bring one forward for it
