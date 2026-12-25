@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Mapping
 
@@ -115,6 +115,7 @@ class ScopeRule:
     action: str
     on: str = ""
     source: str = "user"  # always the user: their words at task start, or their yes to the gate
+    allows: bool = True   # False: it only limits (the kind of file, that the task sends); it lets nothing through
 
     def __post_init__(self) -> None:
         if self.source != "user":
@@ -168,7 +169,12 @@ class TaskRecord:
                  now: float | None = None) -> None:
         now = time.time() if now is None else now
         self.id = id or uuid.uuid4().hex[:12]
-        self.goal = goal                      # the user's words, unchanged
+        self.goal = goal                      # the user's words, unchanged (or a clicked pill's: goal_pill)
+        # Bug 39: a suggestion pill's text is the model's, clicked. What it names is allowed for that request only:
+        # its rules are kept apart from the user's, and in any other turn they only limit (ScopeRule.allows).
+        self.goal_pill = ""                   # the pill that started this task ("": the user's own words did)
+        self.asking_pill = ""                 # the pill the turn under way asks with (session._bind_task)
+        self._pill_rules: dict[str, tuple] = {}
         self.lead = lead                      # guide, look, query, shortcut
         self.app = app                        # the app the task is in (for its summary)
         self._steps: list[Step] = []
@@ -229,14 +235,36 @@ class TaskRecord:
 
     @property
     def scope(self) -> Scope:
-        return self._scope
+        """The user's rules, and those of the pills clicked in this task: these allow only while a turn asks with that
+        same pill, and otherwise still limit (without "PDFs" a later turn could trash any file)."""
+        if not self._pill_rules:
+            return self._scope
+        extra = tuple(r if pill == self.asking_pill else replace(r, allows=False)
+                      for pill, rules in self._pill_rules.items() for r in rules if r not in self._scope.rules)
+        return Scope((*self._scope.rules, *extra), self._scope.set_at)
 
     def set_scope(self, scope: Scope) -> bool:
         """Set the scope, once per task (at its start). False if already set."""
         if self._scope.set_at:
             return False
-        self._scope = Scope(scope.rules, scope.set_at or time.time())
+        rules = tuple(scope.rules)
+        if self.goal_pill:
+            self._keep_for_pill(self.goal_pill, rules)
+            rules = ()
+        self._scope = Scope(rules, scope.set_at or time.time())
         return True
+
+    def _keep_for_pill(self, pill: str, rules) -> int:
+        have = self._pill_rules.get(pill, ())
+        new = tuple(r for r in rules if r not in have)
+        self._pill_rules[pill] = (*have, *new)
+        return len(new)
+
+    def add_word_rules(self, rules) -> int:
+        """add_user_rules for rules read from the request's words: a pill's hold for the pill's own request only."""
+        if self.asking_pill:
+            return self._keep_for_pill(self.asking_pill, rules)
+        return self.add_user_rules(rules)
 
     def widen_scope(self, rule: ScopeRule, approval: "Approval") -> None:
         """Add one rule, only with the user's yes to it (the gate's confirmation)."""
@@ -332,7 +360,10 @@ class TaskRecord:
     LIST_ROWS = 50
 
     def add_turn(self, user: str, assistant: str, profile: str) -> None:
-        self.turns = [*self.turns, {"user": user, "assistant": assistant, "profile": profile}][-self.TURNS_MAX:]
+        t = {"user": user, "assistant": assistant, "profile": profile}
+        if self.asking_pill:
+            t["pill"] = self.asking_pill  # a later turn may bring these words back ("on the browser")
+        self.turns = [*self.turns, t][-self.TURNS_MAX:]
         if profile and profile not in self.profiles:
             self.profiles.append(profile)
 
@@ -388,9 +419,10 @@ class TaskRecord:
         return {"id": self.id, "goal": self.goal, "lead": self.lead, "app": self.app,
                 "steps": [{"text": s.text, "status": s.status} for s in self._steps], "current": self._current,
                 "entries": [e.to_dict() for e in self._entries], "files": list(self._files),
-                "approvals": [a.to_dict() for a in self._approvals], "scope": self.scope.to_dict(),
+                "approvals": [a.to_dict() for a in self._approvals], "scope": self._scope.to_dict(),
                 "created_at": self.created_at, "active_at": self.active_at, "state": self.state,
-                "end_reason": self.end_reason, "title": self.title}
+                "end_reason": self.end_reason, "title": self.title, "goal_pill": self.goal_pill,
+                "pills": [{"pill": p, **Scope(rules).to_dict()} for p, rules in self._pill_rules.items()]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "TaskRecord":
@@ -402,6 +434,8 @@ class TaskRecord:
         t._files = list(d.get("files") or [])
         t._approvals = [Approval.from_dict(a) for a in d.get("approvals") or []]
         t._scope = Scope.from_dict(d.get("scope"))
+        t.goal_pill = t.asking_pill = str(d.get("goal_pill") or "")
+        t._pill_rules = {str(p.get("pill") or ""): Scope.from_dict(p).rules for p in d.get("pills") or []}
         t.active_at = float(d.get("active_at") or t.created_at)
         t.state = d.get("state", "active") if d.get("state") in STATES else "active"
         t.title = str(d.get("title") or t.title)
@@ -470,6 +504,7 @@ class Pending:
     text: str
     at: float
     task_id: str | None = None
+    pill: str = ""  # the words came from this suggestion pill: a "yes" to them brings the pill's request back
 
 
 UNDO_FRESH_S = 600  # a bare "undo" reaches this far back into what Oculiz did
@@ -507,6 +542,7 @@ class Store:
         self.active: TaskRecord | None = None
         self.recent: list[str] = []
         self.pending: dict[str, Pending] = {}
+        self.asking_pill = ""  # the suggestion pill the turn under way asks with (session._request)
         self.events: list[dict] = []
         self.on_change = None  # called after every change (task_file.Saver: the debounced save)
         self._saver = None
@@ -600,9 +636,11 @@ class Store:
         self.events.append({"event": event, "task_id": t.id, "lead": t.lead, **kw})
 
     # -- lifetime ----------------------------------------------------------
-    def start(self, goal: str, lead: str, app: str = "") -> TaskRecord:
-        """A new task; whatever was active is set aside (paused), and can be gone back to (F105)."""
+    def start(self, goal: str, lead: str, app: str = "", pill: str = "") -> TaskRecord:
+        """A new task; whatever was active is set aside (paused), and can be gone back to (F105). `pill`: the
+        suggestion pill it was asked with, if any."""
         t = TaskRecord(goal, lead, app=app, now=self.clock())
+        t.goal_pill = t.asking_pill = pill
         self.adopt(t)
         return t
 
@@ -726,7 +764,8 @@ class Store:
 
     # -- pending questions -------------------------------------------------
     def ask(self, kind: str, text: str) -> None:
-        self.pending[kind] = Pending(text, self.clock(), self.active.id if self.active else None)
+        self.pending[kind] = Pending(text, self.clock(), self.active.id if self.active else None,
+                                     pill=self.asking_pill)
         self._changed()
 
     def take(self, kind: str, max_age_s: float | None = None) -> str:
