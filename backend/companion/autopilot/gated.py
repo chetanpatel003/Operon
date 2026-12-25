@@ -42,7 +42,8 @@ def key_focus(name: str = "", role: str = "", *, address: bool = False, known: b
     from .. import commits
 
     return {"name": " ".join(str(name or "").split()), "role": str(role or "").lower(), "address": bool(address),
-            "known": known, "live": commits.live_session(screen), "session": commits.session_of(screen), "ai": commits.ai_screen(screen)}
+            "known": known, "live": commits.live_session(screen), "session": commits.session_of(screen), "ai": commits.ai_screen(screen),
+            "email": commits.writes_email(screen)}
 
 
 def screen_of(command: Command, obs) -> Optional[dict]:

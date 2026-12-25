@@ -531,10 +531,14 @@ def commit_of(command: Command, obs: Observation, scope: TaskScope) -> str:
     elif kind == CommandKind.KEY:
         f = next((c for c in obs.controls if "focused" in c.state), None)
         field = (f.name or "") if f is not None else ""
+        if f is not None and f.role and f.role.lower() not in commits._TEXT_BOXES and commits.enter_in(field):
+            field = ""  # a button's or a tick box's words aren't a box's ("Send me offers"): `focused` judges those
         value = str(f.value or "") if f is not None and not f.secure else ""
         focused = (f.name or "", f.role or "") if f is not None else ()
     got = commits.of_command(kind.value, name=name, role=role, key=command.key or "", field_name=field, scope=scope,
                              drop=drop, field_value=value, live=commits.live_session(obs), focused=focused,
+                             email=kind == CommandKind.KEY and commits.writes_email(obs)
+                             and (not focused or focused[1].lower() not in commits._SEARCH_ROLES),
                              alone=sum("focused" in c.state for c in obs.controls) == 1)
     return "" if got == commits.SEND and commits.ai_screen(obs) else got  # asking an AI is a search
 

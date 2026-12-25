@@ -14,7 +14,6 @@ from __future__ import annotations
 import time
 from typing import Awaitable, Callable, Optional
 
-from ...same_name import either
 from ..platform.base import COMBO_MODS, PUNCTUATION, combo_parts, is_combo, users_own
 from . import errors
 from .types import CHAR_KEYS, COMBO_ASKS, COMBO_REVERSIBLE, COMBO_UNDO, KEY_COMBOS, KEYS
@@ -52,25 +51,18 @@ ASKS_CARD = {"cmd+q": "Quit {app}?", "cmd+delete": "Press cmd+delete in {app}? I
 # Live, 18 Dec: asked "When was the Eiffel Tower built? Look it up on Wikipedia", with the Claude app in front, the
 # planner typed the question into its "Prompt" box and pressed Enter: a message sent to another AI, no card. Enter in a
 # field that sends what is typed (a message, a prompt, a reply, a comment, a post) is a send: it asks, every time.
-# A search box, an address bar, a filter, and an email's body (Enter is a new line there) don't.
+# Which fields those are is commits.enter_in's answer, the same for the engine, the gate and both drivers.
 import re as _re
 
 SEND_KEYS = frozenset({"Enter", "ctrl+enter", "cmd+enter"})
-_SENDS = _re.compile(r"\b(?:messages?|prompt|chat|reply|replies|comment|compose|post|tweet|send|ask\s+(?:anything|me|"
-                     r"claude|chatgpt|gemini|copilot|a\s+question)|talk\s+to|type\s+a\s+message|write\s+(?:a|to|"
-                     r"something)|say\s+something|caption|dm)\b", _re.I)
-_NOT_SENDS = _re.compile(r"\b(?:search|find|address|url|filter|go\s+to|body)\b", _re.I)
 SEND_CARD = 'Send what\'s typed in "{field}" in {app}? Pressing {key} there sends it.'
 
 
 def sends(field_name: str) -> bool:
-    """The focused field sends what is typed in it when Enter is pressed (by its accessible name)."""
-    return either(_sending, field_name)
+    """The focused field sends what is typed in it when Enter is pressed, or may (by its accessible name)."""
+    from .. import commits
 
-
-def _sending(field_name: str) -> bool:
-    n = " ".join(field_name.split())[:80]
-    return bool(n and _SENDS.search(n) and not _NOT_SENDS.search(n))
+    return commits.sends_on_enter(field_name)
 
 
 def field_name(focused: Optional[dict]) -> str:
@@ -200,7 +192,9 @@ async def check(key: str, app: str, focus: Callable[[], Awaitable[str]], ask: Ca
         from .. import commits as _commits
 
         # the user's rule (commits.ONLY): a send is a message to someone; an AI assistant's prompt box isn't one
-        if sends(field) and not (_commits.ONLY and _commits.ai_prompt(field, page() if page is not None else app)):
+        asks = sends(field) and not (key == "Enter" and _commits.enter_in(field) == _commits.UNSURE
+                                     and _commits.cleared(field))
+        if asks and not (_commits.ONLY and _commits.ai_prompt(field, page() if page is not None else app)):
             card = SEND_CARD.format(field=" ".join(str(field).split())[:40], app=_commits.app_label(app), key=key)
             return "" if await ask(card) else errors.DECLINED
     # The user, 23 Dec: a card only for a submit, a send, an order or a payment (commits.py). Of the keys, only Enter in

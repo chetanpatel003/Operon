@@ -93,17 +93,36 @@ def sends_unseen(cmd: Command, wrote: Optional[Wrote], app: str) -> bool:
                              or _FIND_OR_GO.search(c.name or ""))
 
 
-def reaches(name: str, page: str = "") -> Optional[bool]:
+def reaches(name: str, page: str = "", key: str = "Enter") -> Optional[bool]:
     """Whether Enter in this box gives its words to other people, as far as its own name (and its page's address) says:
-    True (a chat's or a comment's box), False (a search, an address bar, a prompt to an AI), None (it doesn't say: an
-    unnamed box, or a form's own field, where Enter may send the form in)."""
+    True (a chat's or a comment's box), False (a search, an address bar, a prompt to an AI, a new line in an email),
+    None (it doesn't say: an unnamed box, "Post code", or a form's own field, where Enter may send the form in)."""
     from .. import commits
 
     if commits.ai_prompt(name, page):
         return False
-    if commits.sends_on_enter(name):
+    box = commits.enter_in(name)
+    if box == commits.NEW_LINE:
+        return key != "Enter"
+    if box == commits.SENDS or box and key != "Enter":
         return True
+    if box == commits.UNSURE:
+        return None
     return False if commits._GOES.search(name or "") else None
+
+
+_AFTER_WORD = re.compile(r"^\W*(?:message|chat|reply|comment|post|dm|send)\s+(?P<who>\w.*)$", re.I)
+
+
+def to_someone(name: str, words: str, obs: Optional[Observation]) -> bool:
+    """"Message Sam", when Sam is who the user's words name, or what the window or a heading here is called: a chat's
+    box, and no check is needed to say so. "Message type" is nobody's name. The box's own name, said in the request or
+    shown as a heading ("put 411001 in the Post Code box"), is no sign of it."""
+    m = _AFTER_WORD.match(visible(name or ""))
+    if m is None or m.group("who")[0].islower():
+        return False
+    seen = [obs.title or ""] + [c.name or "" for c in obs.controls if (c.role or "").lower() == "heading"] if obs else []
+    return any(named_in(t, m.group("who"), m.group(0).strip()) for t in (words or "", *seen))
 
 
 def searches(cmd: Command, typed: Optional[Typed]) -> bool:
