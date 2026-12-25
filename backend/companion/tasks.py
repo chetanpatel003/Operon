@@ -120,6 +120,7 @@ class ScopeRule:
     # when it was said, in the task's order (TaskRecord._said_now).
     lifts: bool = False
     at: int = field(default=0, compare=False)
+    held: tuple[str, ...] = ()  # bug 145, scope.OPEN only: the files these words name, which older limits still hold
 
     def __post_init__(self) -> None:
         if self.source != "user":
@@ -185,6 +186,7 @@ class TaskRecord:
         self.goal_pill = ""
         self.asking_pill = ""
         self._pill_rules: dict[str, tuple] = {}
+        self.open_now: tuple[ScopeRule, ...] = ()  # bug 145: this turn's request only (session._settled); never saved
         self.lead = lead                      # guide, look, query, shortcut
         self.app = app                        # the app the task is in (for its summary)
         self._steps: list[Step] = []
@@ -247,6 +249,11 @@ class TaskRecord:
     def scope(self) -> Scope:
         """The user's rules, and those of the pills clicked in this task: these allow only while a turn asks with that
         same pill, and otherwise still limit (without "PDFs" a later turn could trash any file)."""
+        if self.open_now:
+            return Scope((*self._with_pills().rules, *self.open_now), self._scope.set_at)
+        return self._with_pills()
+
+    def _with_pills(self) -> Scope:
         if not self._pill_rules:
             return self._scope
         extra = tuple(r if pill == self.asking_pill else replace(r, allows=False)
@@ -263,6 +270,11 @@ class TaskRecord:
             rules = ()
         self._scope = Scope(rules, scope.set_at or time.time())
         return True
+
+    def open_for_now(self, rules) -> None:
+        """Bug 145: older limits don't hold the request under way, but for the files it names (scope.opened)."""
+        self.open_now = ()
+        self.open_now = self._said_now(rules)
 
     def _said_now(self, rules) -> tuple:
         """The rules, those about a kind of file or one item marked with when they were said: after all others."""

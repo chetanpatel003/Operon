@@ -1273,6 +1273,7 @@ def _settled(turn: "agent_loop.Turn", rules):
     if turn.pointed is None:
         turn.pointed = refs.pointed(words, rec)
     items = list(dict.fromkeys([*turn.pointed, *refs.named(words, rec, _task_folders(rec, turn.files_folder))]))
+    rec.open_for_now(scope_mod.opened(rules, words, items))
     return scope_mod.settled(rules, words, items)
 
 
@@ -1751,6 +1752,7 @@ def _bind_task(turn: "agent_loop.Turn", inp: TurnInput, route, sg) -> tasks.Task
     rec = _task_for(turn, inp, route, sg)
     if rec is not None:
         rec.asking_pill = rec.goal_pill if inp.continue_guide else _not_own(turn, route.text)
+        rec.open_now = ()  # bug 145: the request before this one is over
     return rec
 
 
