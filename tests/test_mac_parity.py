@@ -3,6 +3,7 @@ clicks and keys that go to the task's own window. Everything here is faked: no r
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -69,6 +70,11 @@ class El:
         self.a = {"AXRole": role, "AXParent": parent, **attrs}
 
 
+# Another app's process: never this run's or its parent's, which ax.py takes for Oculiz's own and doesn't read (bug 73: a
+# run whose parent has gone belongs to process 1, the number these tests used).
+OTHER_APP = max(os.getpid(), os.getppid()) + 1
+
+
 @pytest.fixture
 def tree(monkeypatch):
     monkeypatch.setattr(ax, "_attr", lambda el, name: el.a.get(name))
@@ -80,13 +86,13 @@ LONG = "https://www.amazon.in/Inner-Game-Tennis/dp/1035046547/ref=sr_1_1?crid=AB
 
 def test_the_whole_address_is_read_from_the_box_around_the_point(tree, monkeypatch):
     piece = El("AXStaticText", El("AXGroup", El("AXTextField", AXValue=LONG)), AXValue="amazon.in")
-    monkeypatch.setattr(ax, "_element_at_point", lambda x, y: (piece, 1))
+    monkeypatch.setattr(ax, "_element_at_point", lambda x, y: (piece, OTHER_APP))
     assert ax._value_at(1, 1) == LONG
 
 
 def test_a_password_box_around_the_point_is_never_read(tree, monkeypatch):
     piece = El("AXStaticText", El("AXTextField", AXSubrole="AXSecureTextField", AXValue="pw"), AXValue="pw")
-    monkeypatch.setattr(ax, "_element_at_point", lambda x, y: (piece, 1))
+    monkeypatch.setattr(ax, "_element_at_point", lambda x, y: (piece, OTHER_APP))
     assert ax._value_at(1, 1) is None
 
 

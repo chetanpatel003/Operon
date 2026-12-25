@@ -313,3 +313,72 @@ async def test_a_key_on_another_focused_button_doesnt_ask(mac, shop, browser):
     mac.attrs["AXFocusedUIElement"] = mac.pay
     cards, _ = await _press(shop, "Space", browser)
     assert cards == [] and shop.keys == ["space"]
+
+
+# -- bug 70 (25 Dec): each layer on its own, so one of them asking never hides another that is blind --------------------
+def _win_focus(win, name):
+    """The keyboard on the button, as Windows says it: UI Automation's own element, for the list and for the press."""
+    x, y, w, h = 20, 300, 80, 24
+    win.root.kids[0].CachedName = name
+    el = El((1, 2), 50000, name, (x, y, w, h))
+    el.CurrentBoundingRectangle, el.CurrentControlType = N(left=x, top=y, right=x + w, bottom=y + h), 50000
+    el.CurrentName, el.CurrentIsPassword = name, False
+    win.focus = el
+    uia._uia().GetFocusedElement = lambda: win.focus
+
+
+async def _engines_check(items, key, where="Shop"):
+    from backend.companion.engine.safety import Safety
+
+    seen = tuple(ctl.to_control(c, n) for n, c in enumerate(items, 1))
+    obs = Observation(lane=Lane.DESKTOP, controls=seen, where=where, title="Shop")
+    return (await Safety(None).assess(Command(CommandKind.KEY, key=key), None, obs, Mode.DRIVE,
+                                      "open the lamp page")).action
+
+
+KEYS = pytest.mark.parametrize("key", ["Enter", "Space"])
+NAMES = pytest.mark.parametrize("name,asks", [("Pay now", True), ("Send", True), ("Show details", False)])
+
+
+@KEYS
+@NAMES
+async def test_the_engines_own_check_sees_the_focused_button_on_mac(mac, name, key, asks):
+    mac.pay["AXDescription"], mac.attrs["AXFocusedUIElement"] = name, mac.pay
+    assert await _engines_check(mac_look(), key) == ("confirm" if asks else "allow")
+
+
+@KEYS
+@NAMES
+async def test_the_engines_own_check_sees_the_focused_button_on_windows(win, name, key, asks):
+    _win_focus(win, name)
+    assert await _engines_check(win_look(), key) == ("confirm" if asks else "allow")
+
+
+async def _gate_alone(shop, key, browser):
+    """The key straight to the driver, with no engine before it: only act() and the driver's own gate can ask."""
+    turn = Turn(answer="cancel")
+    d = BrowserDriver(turn, dict(shop.window), bundle="com.google.Chrome", poll=False, watch=False) if browser else \
+        DesktopDriver(turn, dict(shop.window), poll=False, watch=False)
+    await d.observe()
+    await d.act(Command(CommandKind.KEY, key=key))
+    await d.close()
+    return [e for e in turn.events if e.get("type") == "confirm"]
+
+
+@pytest.mark.parametrize("browser", [False, True], ids=["app", "own browser"])
+@KEYS
+@NAMES
+async def test_the_drivers_own_gate_sees_the_focused_button_on_mac(mac, shop, name, key, browser, asks):
+    mac.pay["AXDescription"], mac.attrs["AXFocusedUIElement"] = name, mac.pay
+    cards = await _gate_alone(shop, key, browser)
+    assert len(cards) == int(asks) and shop.keys == ([] if asks else [key.lower()])
+
+
+@KEYS
+@NAMES
+async def test_the_drivers_own_gate_sees_the_focused_button_on_windows(shop, win, name, key, asks):
+    _win_focus(win, name)
+    shop.snapshot = lambda window, area, timeout=0.9, keep_unnamed=False: win_look()
+    shop.focused = uia._focused
+    cards = await _gate_alone(shop, key, False)
+    assert len(cards) == int(asks) and shop.keys == ([] if asks else [key.lower()])

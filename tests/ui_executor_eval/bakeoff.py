@@ -45,6 +45,7 @@ if __package__ in (None, ""):  # run as a script
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "ui_executor_eval"
 
+import eval_pins  # noqa: E402
 from backend.companion.autopilot import translator  # noqa: E402
 from backend.companion.autopilot.decide import DecideError, DecideReply  # noqa: E402
 from backend.companion.autopilot.types import DRIVER_KINDS, Command  # noqa: E402
@@ -862,7 +863,8 @@ def guard(a, est: dict) -> Optional[str]:
     return None
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+@eval_pins.undone
+def main(argv: Optional[list[str]], undo) -> int:
     ap = argparse.ArgumentParser(description="UI executor decide-step bake-off")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--estimate", action="store_true")
@@ -890,7 +892,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if a.tasks and a.sample:
         print("refused: --tasks or --sample, not both")
         return 2
-    PACE["s"], PACE["calls"] = max(0, a.pace_ms) / 1000.0, 0
+    undo.setitem(PACE, "s", max(0, a.pace_ms) / 1000.0)
+    undo.setitem(PACE, "calls", 0)
     old = None
     if a.resume:
         if a.tasks or a.sample:

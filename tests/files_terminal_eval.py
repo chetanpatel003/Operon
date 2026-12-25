@@ -25,12 +25,9 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import pytest  # noqa: E402
 
+import eval_pins  # noqa: E402
 import files_terminal_harness as harness  # noqa: E402
 import home_guard  # noqa: E402
-from backend.companion import intent_config as _intent_config  # noqa: E402
-_intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
-from backend.companion.engine import config as _engine_config
-_engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
 
 SAVED = ROOT / "eval" / "files-terminal-replies"
 CREDITS_PER_CALL = 1.0  # Oculiz AI's files route (Gemini Flash-Lite), as metered by the worker
@@ -197,7 +194,8 @@ def _probe(OculizAIClient, headers: dict, want: str) -> int:
     return 0 if ok else 5
 
 
-def main(argv=None) -> int:
+@eval_pins.undone
+def main(argv, mp) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mode", choices=["replay", "live"], default="replay")
     ap.add_argument("--ids", default="", help="comma-separated prompt ids")
@@ -213,6 +211,7 @@ def main(argv=None) -> int:
     ap.add_argument("--expect-model", default="", help="live: a call answered by another model key isn't scored")
     ap.add_argument("--probe", action="store_true", help="live: one call with the headers; checks the answering model")
     a = ap.parse_args(argv)
+    eval_pins.old_companion(mp)
     dialects = ("bash", "powershell") if a.dialect == "both" else (a.dialect,)
     pairs = read_runs(a.runs_file) if a.runs_file else None
     before = None

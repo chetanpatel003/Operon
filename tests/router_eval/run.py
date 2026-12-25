@@ -37,6 +37,7 @@ for p in (str(ROOT), str(TESTS)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import eval_pins  # noqa: E402
 import run_tmp  # noqa: E402,F401  F88: every temp folder inside this run's folder
 
 import yaml  # noqa: E402
@@ -114,15 +115,13 @@ def run_case(case: dict, mode: str, n: int, mp) -> dict:
     from companion_replay import FIXTURES, Replay, reset_state
 
     from backend import settings
-    from backend.companion import intent_call, intent_config, session, tasks
+    from backend.companion import intent_call, session, tasks
     from backend.companion.autopilot import turn as ap_turn
 
     tmp = Path(tempfile.mkdtemp(prefix="oculiz-eval-router-"))
     replay = Replay(mp, tmp)
     reset_state()
-    intent_config._DEFAULT_ROUTER_MODE = "rules" if mode == "rules" else "intent"
-    from backend.companion.engine import config as engine_config
-    engine_config.FORCE_LEGACY = True  # the router eval measures the old companion's router
+    eval_pins.old_companion(mp, router="rules" if mode == "rules" else "intent")
     settings.save_raw({"autopilot_enabled": bool(case["autopilot"])})
 
     async def no_lane(*a, **k):
@@ -202,15 +201,13 @@ def run_script(script: dict, mode: str, mp, n0: int = 0) -> list[dict]:
     from companion_replay import Replay, reset_state
 
     from backend import settings
-    from backend.companion import intent_call, intent_config, session
+    from backend.companion import intent_call, session
     from backend.companion.autopilot import turn as ap_turn
 
     tmp = Path(tempfile.mkdtemp(prefix="oculiz-eval-router-"))
     replay = Replay(mp, tmp)
     reset_state()
-    intent_config._DEFAULT_ROUTER_MODE = "rules" if mode == "rules" else "intent"
-    from backend.companion.engine import config as engine_config
-    engine_config.FORCE_LEGACY = True  # the router eval measures the old companion's router
+    eval_pins.old_companion(mp, router="rules" if mode == "rules" else "intent")
     on = bool(script.get("autopilot"))
     settings.save_raw({"autopilot_enabled": on})
 
@@ -380,7 +377,8 @@ def scripts_md(mode: str, s: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv=None) -> int:
+@eval_pins.undone
+def main(argv, mp) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--mode", choices=("replay", "live"), default="replay")
     ap.add_argument("--ids", default="")
@@ -398,7 +396,7 @@ def main(argv=None) -> int:
         print("live mode needs Chetan's OK, --max-credits N and the recorded screens (tests/router_eval/screens.md);"
               " it is not wired to run from this session.", file=sys.stderr)
         return 2
-    os.environ["OCULIZ_FAKE_BRAIN"] = "1"
+    mp.setenv("OCULIZ_FAKE_BRAIN", "1")
     import home_guard
 
     home_guard.install()

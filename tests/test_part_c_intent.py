@@ -224,13 +224,34 @@ def test_by_default_the_intent_call_sends_no_screenshot(replay, script):
     assert r.trace["capture"] == {"reason": "none"} and r.trace["intent"]["image"] == "none"
 
 
-def test_every_eval_runner_pins_the_rules_router():
-    """A standalone eval (offline or live) must not start making intent calls (credits) or measure another router."""
-    from pathlib import Path
+@pytest.mark.parametrize("name,runs", [("files_terminal_eval", "harness.run_all"), ("files_eval", "run_tasks"),
+                                       ("guide_eval", "run_tasks"), ("context_eval", "run_all")])
+def test_every_eval_runner_pins_the_rules_router(monkeypatch, name, runs):
+    """A standalone eval (offline or live) must not start making intent calls (credits) or measure another router: with
+    the shipped default on, its tasks run with the rules router and the old companion."""
+    import importlib
 
-    root = Path(__file__).resolve().parent
-    for name in ("files_terminal_eval.py", "files_eval.py", "guide_eval.py", "context_eval.py"):
-        assert '_intent_config._DEFAULT_ROUTER_MODE = "rules"' in (root / name).read_text(encoding="utf-8"), name
+    from backend.companion import intent_config
+    from backend.companion.engine import config as engine_config
+
+    class Ran(Exception):
+        pass
+
+    seen = []
+
+    def tasks_start(*a, **k):
+        seen.append((intent_config._DEFAULT_ROUTER_MODE, engine_config.FORCE_LEGACY))
+        raise Ran
+
+    runner = importlib.import_module(name)
+    monkeypatch.setattr(intent_config, "_DEFAULT_ROUTER_MODE", "intent")
+    monkeypatch.setattr(engine_config, "FORCE_LEGACY", None)
+    *owner, attr = runs.split(".")
+    monkeypatch.setattr(getattr(runner, owner[0]) if owner else runner, attr, tasks_start)
+    with pytest.raises(Ran):
+        runner.main([] if name == "context_eval" else ["--mode", "replay"])
+    assert seen == [("rules", True)]
+    assert (intent_config._DEFAULT_ROUTER_MODE, engine_config.FORCE_LEGACY) == ("intent", None)  # and put back
 
 
 def test_a_request_for_words_is_never_an_action():

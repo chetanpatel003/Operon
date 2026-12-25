@@ -23,6 +23,7 @@ for p in (str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve()
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import eval_pins  # noqa: E402
 import run_tmp  # noqa: E402,F401  F88: every temp folder inside this run's folder
 
 import yaml  # noqa: E402
@@ -151,17 +152,15 @@ def summary(results: list[ScriptResult]) -> dict:
             "failed": {r.id: r.reasons for r in results if not r.ok}}
 
 
-def main(argv=None) -> int:
+@eval_pins.undone
+def main(argv, mp) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--ids", default="")
     ap.add_argument("--sizes", action="store_true", help="also print each turn's traced section sizes")
     a = ap.parse_args(argv)
-    os.environ["OCULIZ_FAKE_BRAIN"] = "1"
+    mp.setenv("OCULIZ_FAKE_BRAIN", "1")
     import home_guard
-    from backend.companion import intent_config as _intent_config  # noqa: E402
-    _intent_config._DEFAULT_ROUTER_MODE = "rules"  # Part C: this eval measures the rules router (no intent calls)
-    from backend.companion.engine import config as _engine_config
-    _engine_config.FORCE_LEGACY = True  # this eval measures the old companion (the engine is parked off here)
+    eval_pins.old_companion(mp)
 
     home_guard.install()  # F103 too: no host but this computer
     results = run_all([x for x in a.ids.split(",") if x] or None)
