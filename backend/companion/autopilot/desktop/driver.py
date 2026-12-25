@@ -36,6 +36,7 @@ from typing import Optional
 from ... import escalate, platform, readback
 from ...platform import fingerprint as fp_mod
 from ...platform.base import Held, is_full_screen
+from ...platform.shared import iou
 from ...readback import has_words as _has_words, overlaps as _overlaps
 from .. import errors, tiers as tiers_mod
 from ..types import (PROFILE_NAME, ActResult, Command, CommandKind, Control, DRIVER_KINDS, Lane, Observation,
@@ -63,6 +64,10 @@ POINTER_AWAY_S = 0.4  # how long a bar or a menu takes to leave once the pointer
 # do the same wherever they are pressed (never text, where another point is another word, nor a slider or a header).
 OTHER_POINTS = ((0.5, 0.15), (0.5, 0.85), (0.15, 0.5), (0.85, 0.5))
 _SAME_ALL_OVER = {"button", "checkbox", "radio", "link", "menuitem", "listitem", "treeitem", "dataitem", "tab"}
+# Bug 104: kinds of control that hold no other control, so one of them around the target isn't what holds it: it is over
+# it. (A row, a cell, a tab, a link around a card, a combo box and a page being written can hold others.)
+_HOLDS_NOTHING = {"button", "splitbutton", "checkbox", "radio", "menuitem", "slider", "edit"}
+PAGE_TALL = 200  # a text box this tall is a page (ax.PAGE_MIN_H, uia.PAGE_MIN_H), with links and buttons in it
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -795,6 +800,9 @@ class DesktopDriver:
         x, y, w, h = raw["rect"]
         cx, cy = x + w / 2, y + h / 2
         why = await self._point_check(cx, cy, str(raw.get("name") or ""), need_name=False)
+        hit = getattr(self, "_hit", None)
+        if not why and _covers(hit, raw):  # the app's own bar, box or menu, there since before this look (bug 104)
+            why, self.at_point = errors.OFF_WINDOW, " ".join(str(hit.get("name") or "").split())[:60]
         if why != errors.OFF_WINDOW:
             return cx, cy, why
         P = platform.get()
@@ -803,6 +811,7 @@ class DesktopDriver:
             if other == errors.SENSITIVE_REGION:
                 return cx, cy, other
             if not other and _same_control(getattr(self, "_hit", None), raw):
+                self.at_point = ""
                 return px, py, ""
         return cx, cy, why
 
@@ -1055,28 +1064,73 @@ class DesktopDriver:
         if any(v is None for v in pts) or pid <= 0 or not self._front_is_this_app(pid) \
                 or not self._in_window(command.x, command.y) or not self._in_window(command.x2, command.y2):
             return done(False, reason=errors.OFF_WINDOW)
-        why = await self._point_check(command.x, command.y, command.text or "") \
-            or await self._point_check(command.x2, command.y2, "", need_name=False)
+        first: list = []
+        why = await self._ends_check(command, first)
         if why:
             return done(False, reason=why)
         drag = self._sender("drag", done, x=command.x, y=command.y, x2=command.x2, y2=command.y2,
                             mods=list(command.mods), pid=pid)
 
+        async def ready() -> str:
+            """Just before a press: nobody stopped it, and both ends are still what they were."""
+            return self._halted() or await self._ends_check(command, first) or self._halted()
+
         async def send() -> ActResult:
+            P = platform.get()
+            self.signals.expect(command.x, command.y)
+            try:
+                try:  # the pointer on the start first: moving it there can bring something else under it (bug 22)
+                    await asyncio.to_thread(P.input, "pointer", what="move", x=command.x, y=command.y, pid=pid)
+                    self._left_at = (command.x, command.y)
+                    await self._sleep(POINTER_SETTLE_S)
+                except Exception:
+                    pass  # a shell that can't move it alone: what is there now is still checked
+                why = await ready() or await clear_selection(P)
+                if not why:
+                    return await drag()  # the shell presses, moves and lets go in one operation
+            finally:
+                self.signals.done_acting()
+            if why == errors.OFF_WINDOW:
+                await self._pointer_away(P)
+            return done(False, reason=why)
+
+        async def clear_selection(P) -> str:
             # Live, 19 Dec: "make the second paragraph italic" dragged across words that were already selected, and
             # Word moved them to the end of the paragraph. A drag that starts on selected text moves it; a click
             # there first clears the selection, so the drag selects. (To move text the AI cuts and pastes.)
-            in_sel = getattr(platform.get(), "in_text_selection", None)
+            in_sel = getattr(P, "in_text_selection", None)
             try:
                 hit = bool(in_sel and await asyncio.to_thread(in_sel, command.x, command.y))
             except Exception:
                 hit = False
-            if hit:
-                await self._sender_click(lambda *a, **k: None, command.x, command.y)()
-                await asyncio.sleep(0.15)
-            return await drag()
+            if not hit:
+                return ""
+            r = await self._sender_click(done, command.x, command.y)()
+            if not r.ok:
+                return r.reason  # still selected: a drag would move the text
+            await self._sleep(POINTER_SETTLE_S)
+            return await ready()  # the click may have opened or moved something
 
         return await self._gate(command).run(command, None, self.scope.app, send)
+
+    async def _ends_check(self, command: Command, first: list) -> str:
+        """Both ends of a drag, each checked like a click_at, and (once `first` has what was there) still the same thing
+        there. What can't be read, or has neither a name nor a kind to tell it by, doesn't stop it. "" or a code."""
+        now = []
+        for i, (x, y, label) in enumerate(((command.x, command.y, command.text or ""), (command.x2, command.y2, ""))):
+            why = await self._point_check(x, y, label, need_name=not i)
+            if why:
+                return why
+            hit = dict(getattr(self, "_hit", None) or {})
+            now.append(hit)
+            if not first or _same_thing(first[i], hit) or (not i and self._label_names(command, hit)):
+                continue
+            name = " ".join(str(hit.get("name") or "").split())[:60]
+            if name or str(hit.get("kind") or "control") != "control":
+                self.at_point = name or f"a {hit['kind']}"
+                return errors.OFF_WINDOW
+        first[:] = first or now
+        return ""
 
     async def _hover(self, command: Command, done) -> ActResult:
         pid = int(self.scope.window.get("pid") or 0)
@@ -1356,13 +1410,30 @@ def _same_control(now, want) -> bool:
         and all(abs(p - q) <= 4 for p, q in zip(now["rect"], want["rect"]))
 
 
+def _covers(hit, raw) -> bool:
+    """What is at a control's middle is clearly another control over it, not the control, a part of it or what holds it
+    (bug 104): it holds nothing itself, has another name, reaches outside the control and isn't in its place. Anything
+    less clear (no name, no kind, inside it, a renamed control in the same place) isn't."""
+    if not hit or not raw or not hit.get("rect") or not raw.get("rect"):
+        return False
+    kind, (x, y, w, h), (rx, ry, rw, rh) = hit.get("kind"), hit["rect"], raw["rect"]
+    if kind not in _HOLDS_NOTHING or (kind == "edit" and h >= PAGE_TALL) \
+            or raw.get("kind") not in _HOLDS_NOTHING | _SAME_ALL_OVER | {"combobox"}:
+        return False
+    a, b = _stable(str(hit.get("name") or "")), _stable(str(raw.get("name") or ""))
+    if not a or not b or a in b or b in a or fp_mod.name_score(a, b) >= NAME_MIN:
+        return False
+    inside = x >= rx - 4 and y >= ry - 4 and x + w <= rx + rw + 4 and y + h <= ry + rh + 4
+    return not inside and iou(hit["rect"], raw["rect"]) < 0.5
+
+
 def _same_place(hit, raw: dict) -> bool:
     """What is at the control's old point now is still that control: nothing readable there (a canvas: the AI saw it),
     the same place, or a name that agrees once the parts that change on their own are left out."""
     if not hit:
         return True
     if _overlaps(hit.get("rect"), raw.get("rect")):
-        return True
+        return not _covers(hit, raw)
     a, b = _stable(str(hit.get("name") or "")), _stable(str(raw.get("name") or ""))
     if not a or not b:
         return not a  # a nameless thing at the point (an image inside a link) can be the control; a named other isn't
