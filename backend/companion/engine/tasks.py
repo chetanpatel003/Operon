@@ -6,6 +6,7 @@ In dry-run every command becomes a planned entry for the plan card: what would h
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -61,6 +62,11 @@ class TaskList:
                 tag = {ASKED: " (would ask you first)", REFUSED: " (would not do this)"}.get(e.state, "")
                 out.append(f"  {e.text}{tag}")
         return out
+
+    def opened(self) -> list[str]:
+        """The sites and apps this task opened, each once, for the request after it ("close the tabs", bug 107)."""
+        return list(dict.fromkeys(re.sub(r"^Open (?:it on |the )?", "", e.text) for e in self.entries
+                                  if e.kind in ("open_url", "open_app") and e.state == DONE))[:8]
 
     def summary(self, limit: int = 12) -> str:
         """For the planner's next prompt: what has happened so far (code-written lines)."""

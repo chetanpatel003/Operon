@@ -718,6 +718,9 @@ def bare_url(line: str) -> str:
     return f"{m.group(1)}https://{m.group(2)}{m.group(3)}"
 
 
+_SITS_IN = re.compile(r'^(\s*(?:click|point|highlight)\s+@\d+(?:\s+"[^"]*")?)\s+in\s+[a-z]+\s+"[^"]*"\s*$', re.I)
+
+
 def named_ref(line: str, obs: Optional[Observation]) -> tuple:
     """`click @97 "One"` (and select, point, highlight): models name what they mean to press. Live, 18 Dec (Calculator):
     every such line was refused ("extra words") and the plan stopped; the refs were also the wrong digits. The name
@@ -1996,7 +1999,9 @@ class Engine:
         if where:
             parts.append(where)
         if self.last_task and self.last_task.get("goal"):
-            parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"')
+            opened = ", ".join(str(x) for x in self.last_task.get("opened") or ())
+            parts.append(f'LAST TASK (finished): "{str(self.last_task["goal"])[:200]}"'
+                         + (f". IT OPENED: {opened[:200]}" if opened else ""))
         if self.last_exchange and self.last_exchange.get("reply"):
             parts.append(f'JUST BEFORE, the user said "{str(self.last_exchange.get("words") or "")[:200]}" and Oculiz '
                          f'answered: "{str(self.last_exchange["reply"])[:600]}" ("it", "that" or "the one you said" in '
@@ -2371,6 +2376,7 @@ class Engine:
             raise _Finish(res) if res is not None else _Replan()
         line = bare_url(line)
         line = key_as_control(line, self._obs)
+        line = _SITS_IN.sub(r"\1", line)  # 'click @8 "Close" in tab "GitHub"': as the list writes it (bug 107)
         line, wrong = named_ref(line, self._planned or self._obs)
         if wrong:
             # the planner named what it meant to press, and that control is something else: say what it is, look again
