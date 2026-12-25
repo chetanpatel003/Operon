@@ -188,6 +188,9 @@ class RecordedMacSource:
     def act_in(self, pid: int, px: float, py: float, what: str, want: dict, value: str = "") -> str:
         return "unsupported"
 
+    def in_selection(self, px: float, py: float) -> bool:
+        return False  # a recording doesn't say what text is selected
+
     def press_at(self, px: float, py: float) -> str:
         return "unsupported"  # replay tests click (way 2); escalation tests use FakePlatform
 

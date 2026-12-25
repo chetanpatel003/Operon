@@ -202,12 +202,12 @@ def _holds(rect, x: float, y: float) -> bool:
 _PLAIN = {"control", "text", ""}  # a kind that is no control of its own: a group, a picture, some words
 
 
-def _is_the_control(now: dict | None, want: dict, popup: int) -> bool:
-    """Is `now`, read at a point under the window `popup` of the app's own, the control `want`? (bug 110) The read gives
+def _is_the_control(now: dict | None, want: dict, own: bool) -> bool:
+    """Is `now`, read at a point under another window of the app's own, the control `want`? (bug 110) `own`: `want` was
+    read in that very window. The read gives
     the control that a piece of text or an icon belongs to. The place must match, and the names when both have one (a
     count that ticks is no name); with a name missing, the kind. A box that is no control itself, around the control or
-    a piece in it, is the control's only when `want` was read in that very window: a floating video's box holds what is
-    under it too. True when nothing can be read there."""
+    a piece in it, is the control's only when `own`: a floating video's box holds what is under it too. True when nothing can be read there."""
     from .autopilot.desktop.driver import NAME_MIN, _stable
     from .platform import fingerprint
     from .platform.shared import iou
@@ -219,7 +219,7 @@ def _is_the_control(now: dict | None, want: dict, popup: int) -> bool:
     around = wx >= x - 4 and wy >= y - 4 and wx + ww <= x + w + 4 and wy + wh <= y + h + 4
     same = iou(tuple(now["rect"]), tuple(want["rect"])) >= 0.5
     kind = str(now.get("kind") or "")
-    if (inside or around) and not same and kind in _PLAIN and popup and want.get("in_popup") == popup:
+    if (inside or around) and not same and kind in _PLAIN and own:
         return True
     a, b = (_stable(str(c.get("name") or "").replace("(unlabelled)", "")) for c in (now, want))
     if a and b:
@@ -227,19 +227,30 @@ def _is_the_control(now: dict | None, want: dict, popup: int) -> bool:
     return same and kind == str(want.get("kind") or "")
 
 
-def own_popup_over(P, scope, x: float, y: float, want: dict | None) -> str:
-    """What a menu, popup or panel of the task's own app has at the point, when that isn't the control `want` ("a menu"
-    when it has no name). "" when none is there, or it is the control."""
+def own_window_over(P, scope, x: float, y: float, want: dict | None, movable: bool = True) -> str:
+    """What another window of the task's own app has at the point, when that isn't the control `want` ("a button" when
+    it has no name). "" when none is there, or it is the control. A menu, a popup or a panel (bug 110), or an ordinary
+    window the app opened since the task began (bug 127: a dialog, a second window). One that was open before is never
+    the task's (_own_window_at). movable: count the ordinary ones, which raising the task's window may put behind."""
     if not want:
         return ""
-    pid = int((getattr(scope, "window", None) or {}).get("pid") or 0)
+    mine = getattr(scope, "window", None) or {}
+    pid, hwnd = int(mine.get("pid") or 0), int(mine.get("hwnd") or 0)
     try:
-        over = next((m for m in P.windows(point=(x, y)).popups or () if _holds(m.get("rect"), x, y)
-                     and int(m.get("pid") or pid) == pid), None)
-        now = P.element_at(x, y, True) if over else None
+        W = P.windows(point=(x, y))
+        over = next((m for m in W.popups or () if _holds(m.get("rect"), x, y) and int(m.get("pid") or pid) == pid), None)
+        read_in = "in_popup"
+        if over is None and movable and hwnd:
+            u, read_in = W.under or {}, "in_window"
+            if int(u.get("hwnd") or 0) not in (0, hwnd) and int(u.get("pid") or 0) == pid:
+                over = u
+        own = over is not None and int(over.get("hwnd") or 0) == want.get(read_in)
+        if over is None or (own and read_in == "in_window"):
+            return ""  # `want` is that window's own, and an ordinary window has nothing else over it here
+        now = P.element_at(x, y, True)
     except Exception:
         return ""
-    if over is None or _is_the_control(now, want, int(over.get("hwnd") or 0)):
+    if _is_the_control(now, want, own):
         return ""
     return " ".join(str(now.get("name") or over.get("title") or "").split())[:60] or f"a {now.get('kind') or 'control'}"
 
@@ -249,8 +260,8 @@ def on_top(P, scope, x: float, y: float, want: dict | None = None) -> bool | Non
     and what it opened: a menu, or a window of the app that wasn't there when the task began (a dialog). Another window
     of the same app doesn't: live, 23 Dec, a second Chrome window over the task's took its clicks. Nor does another
     app's window that floats above them all (bug 34: a picture-in-picture video took Background's press), nor one of its
-    own app's, when it isn't where the control `want` is (bug 110)."""
-    if own_popup_over(P, scope, x, y, want):
+    own app's, when it isn't where the control `want` is (bugs 110 and 127)."""
+    if own_window_over(P, scope, x, y, want):
         return False
     mine = _own_window_at(P, scope, x, y)
     if mine is False or not getattr(scope, "window", None):
@@ -301,9 +312,9 @@ def bring_on_top(scope, x: float, y: float, want: dict | None = None) -> bool:
     P = platform.get()
     if on_top(P, scope, x, y, want) is not False:
         return True
-    if own_popup_over(P, scope, x, y, want) or only_a_float_covers(P, scope, x, y):
+    if own_window_over(P, scope, x, y, want, movable=False) or only_a_float_covers(P, scope, x, y):
         return False  # raising ours can't uncover it
-    return bring_forward(P, scope, lambda: on_top(P, scope, x, y) is not False, (x, y))
+    return bring_forward(P, scope, lambda: on_top(P, scope, x, y, want) is not False, (x, y))
 
 
 def bring_forward(P, scope, there, point=None) -> bool:
@@ -355,7 +366,7 @@ def press_point(host, rect, want: dict | None = None) -> tuple[float, float]:
 
     try:
         P = platform.get()
-        if not uncovered() and not all(own_popup_over(P, scope, x + w * fx, y + h * fy, want)
+        if not uncovered() and not all(own_window_over(P, scope, x + w * fx, y + h * fy, want, movable=False)
                                        or only_a_float_covers(P, scope, x + w * fx, y + h * fy)
                                        for fx, fy in PRESS_FRACTIONS):
             bring_forward(P, scope, uncovered, centre)
@@ -495,7 +506,7 @@ async def run_step(turn, host, fp: dict, kind: str, *, label: str = "", value: s
             # Another window is at that point, so no way may act on what is there. Under a floating window, which can't
             # be put behind, the task's own app is asked for the control instead (Platform.perform, "in_app"): only the
             # ways that need no pointer.
-            out.over = await asyncio.to_thread(own_popup_over, platform_get(), scope, px, py, hit)
+            out.over = await asyncio.to_thread(own_window_over, platform_get(), scope, px, py, hit)
             through = not out.over and await asyncio.to_thread(only_a_float_covers, platform_get(), scope, px, py)
             if way == "click" or not through:
                 _attempt(Attempt(way, "not_attempted", "covered"))
