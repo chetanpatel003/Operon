@@ -497,6 +497,10 @@ def fmt_home(p: str, home: str) -> str:
 async def _say(turn, host, line: str) -> None:
     from .. import loop
 
+    # Bug 144: what was trashed is told by name, never only counted: names the line leaves out go on its caption.
+    names, turn.trashed = list(getattr(turn, "trashed", None) or []), []
+    if any(n not in (line or "") for n in names):
+        turn.caption_more = f"In Oculiz's trash: {', '.join(names)}."
     if line:
         await loop._say(turn, host, line)
 
@@ -1282,6 +1286,8 @@ async def _apply(turn, host, changes, st: TurnState, after=(), auto_open: bool =
     turn.files_one_cancel_line = True  # F93: a cancel is said once, below, not as a notice per card
     results = await files_loop.apply(turn, host, actions, stop_on_cancel=True)
     files_loop.granted_toast(turn, results)
+    turn.trashed = [*(getattr(turn, "trashed", None) or []),
+                    *files_loop.file_names(a for a, r in zip(actions, results) if a.kind == "trash" and r.ok)]
     _log_did(turn, changes, results, st)
     _remember_reviewed(changes, results)
     if turn.cancel.is_set():

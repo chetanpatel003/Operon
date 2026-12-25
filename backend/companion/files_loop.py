@@ -750,6 +750,17 @@ def plan_lines(actions: list[act_mod.Action], folder: str) -> list[str]:
     return lines
 
 
+def file_names(actions) -> list[str]:
+    """Every file or folder these changes touch, by name: a card's yes covers no file it doesn't show (bug 144)."""
+    out = []
+    for a in actions:
+        p = str(a.args.get("src") or a.args.get("path") or "").rstrip("/\\")
+        if p and a.kind != "make_folder":
+            n, inside = _clean(os.path.basename(p)), int(getattr(a, "weight", 1) or 1)
+            out.append(f"{n} (folder, {inside} files)" if inside > 1 else n)
+    return list(dict.fromkeys(out))
+
+
 def _weight(actions) -> int:
     return sum(max(1, int(getattr(a, "weight", 1) or 1)) for a in actions)
 
@@ -841,7 +852,8 @@ async def show_plan(turn, on_card: list[act_mod.Action], separate: list[act_mod.
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "plan",
                    "summary": f"{n} changes in {_clean(folders.label(folder))}",
-                   "lines": plan_lines(on_card, folder), "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S,
+                   "lines": plan_lines(on_card, folder), "files": file_names(on_card),
+                   "note": note, "timeout_s": act_mod.CONFIRM_TIMEOUT_S,
                    "script": (getattr(turn, "files_script", "") or "")[:SCRIPT_MAX],  # "Show script" (text only)
                    **({"always": f"Always allow in {_clean(folders.label(folder), 30)}"} if always else {})})
         answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
@@ -891,7 +903,8 @@ async def apply(turn, host, actions: list[act_mod.Action], plan: Plan | None = N
         checked = [(a, d) for a, d in checked if key(a) not in traced_keys]
         off = [a for a, d in checked if d.row == "other_kind" and _inside(turn.files_folder, a)]
         if off:
-            if await show_kind_card(turn, off, [d for a, d in checked if a in off]) == "confirm":
+            goes = [a for a, _d in checked if a not in off]
+            if await show_kind_card(turn, off, [d for a, d in checked if a in off], goes) == "confirm":
                 off_ok = {key(a) for a in off}
                 actions = [replace(a, user_asked=True) if key(a) in off_ok else a for a in actions]
             else:
@@ -991,17 +1004,17 @@ def gate_summary(a: act_mod.Action) -> str:
     return gate.summary(a.kind, a.args)
 
 
-async def show_kind_card(turn, off: list[act_mod.Action], decisions) -> str:
+async def show_kind_card(turn, off: list[act_mod.Action], decisions, goes=()) -> str:
     """F68: one card for the changes to files that aren't the kind the words named, listing
-    only those, each with "not a <kind>" beside it. Allow once or Cancel: never Always allow."""
+    all of those, each with "not a <kind>" beside it, and, apart, the names of the others in the batch (`goes`).
+    Allow once or Cancel: never Always allow."""
     cid, fut = act_mod.CONFIRMS.open(act_mod.ANSWERS)
-    lines = [_clean(d.note, 120) for d in decisions[:8]]
-    if len(decisions) > 8:
-        lines.append(f"and {len(decisions) - 8} more")
+    lines = [_clean(d.note, 120) for d in decisions]
     try:
         turn.emit({"type": "confirm", "id": cid, "kind": "plan", "off_kind": True,
                    "summary": f"{len(off)} {'file isn' if len(off) == 1 else 'files aren'}'t what you asked for",
-                   "lines": lines, "note": "Change these too?", "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
+                   "lines": lines, "files": file_names(goes), "note": "Change these too?",
+                   "timeout_s": act_mod.CONFIRM_TIMEOUT_S})
         answer = await act_mod.CONFIRMS.wait(turn, cid, fut, act_mod.CONFIRM_TIMEOUT_S)
     finally:
         act_mod.CONFIRMS.close(cid)

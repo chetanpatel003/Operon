@@ -103,6 +103,8 @@ class Turn:
     own_words: bool = True           # typed, or heard clearly; not a suggestion pill the model wrote (scope widening)
     pill: str = ""                   # the suggestion pill's text this request holds, clicked now or brought back
     heard: str = ""                  # F117: the words as typed or heard, before any rewriting
+    trashed: list = field(default_factory=list)  # bug 144: names of what this turn trashed, not yet told
+    caption_more: str = ""           # bug 144: what the next code line's caption adds to its spoken words
     pointed: list | None = None      # bug 139: the rows those words point at, worked out once (session._settled)
     start_plan: bool = False         # F107: this turn starts the plan just shown, at step 1
     files_script: str = ""           # phase 7.2: the model's script as written (the plan card's "Show script")
@@ -563,14 +565,15 @@ def handed_over(g, reason: str = "", turn: Turn | None = None, host=None, kind: 
 
 
 async def _say(turn: Turn, host, msg: str, wait_s: float = 30) -> None:
-    """One spoken line, outside a model's answer."""
+    """One spoken line, outside a model's answer. turn.caption_more is shown after it and not spoken (bug 144)."""
+    more, turn.caption_more = getattr(turn, "caption_more", ""), ""
     sp = speech.LineSpeaker(turn.on_voice)
     host.state.speaker = turn.speaker = sp
     # Part A: a code line can come before a model's answer in the same turn (the "Autopilot is off" line, then Files),
     # whose lines number from 1: code lines take their own sequence so no two lines share an id in the overlay.
     turn.code_lines += 1
     lid = f"{turn.turn_id}-c{turn.code_lines}"
-    turn.emit({"type": "line", "id": lid, "text": msg})
+    turn.emit({"type": "line", "id": lid, "text": f"{msg} {more}".strip()})
     turn.tr.step("say", {"text": msg}, "spoken")
     sp.say(lid, msg)
     sp.finish()

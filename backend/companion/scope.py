@@ -232,6 +232,53 @@ def file_kind(goal: str) -> str:
     return "; ".join(parts)
 
 
+# Bug 144: "everything except the images" was read as "only the images". The words settle a kind only when code can read
+# all of them: what it knows is taken out (the change, kinds, dates, places, small plain words), and anything left, in
+# any language ("except", "but keep", "chhodkar", "that isn't"), means they don't. A word missing here costs a limit, or
+# a question; it never turns a request around.
+_PLAIN_VERB = re.compile(r"\b(?:delet(?:e|ing)|remov(?:e|ing)|trash|bin|erase|get\s+rid\s+of|throw\s+away|"
+                         r"hata(?:o|\s+do)|tidy(?:\s+up)?|organi[sz]e|clean(?:\s+(?:up|out))?|declutter|"
+                         r"sort(?:\s+out)?|clear(?:\s+out)?|rename|move|put|copy|duplicate|back\s*up|zip|compress|"
+                         r"kar(?:o|\s+do|\s+de|na)?|do|de)\b", re.I)
+_PLAIN = re.compile(r"\b(?:the|my|all|these|those|this|that|a|an|some|of|in|on|from|to|into|inside|at|by|and|or|please|"
+                    r"can|could|will|would|you|now|also|too|just|then|hey|ok(?:ay)?|oculiz|it|them|here|there|up|me|"
+                    r"for|files?|folders?|documents?|ones?|old|new|big|large|recent|"
+                    r"date|type|kind|name|size|day|week|month|year|last|today|yesterday|"
+                    r"se|ko|mein|ki|ke|ka|mere|meri|wal[aei]|sab|saare|sabhi|"
+                    r"desktop|downloads?|pictures|music|videos|movies|everything)\b(?!['’])", re.I)
+_KIND_WORD = re.compile(r"(?<!\w)(?:" + "|".join(w for _, w, _ in _F_KINDS) + r")(?!\w)", re.I)
+_ONLY_KIND = re.compile(r"\b(?:only|sirf)\s+(?:the\s+|my\s+)?(?=" + _KIND_WORD.pattern + ")", re.I)
+_ALL_FILES = re.compile(r"\beverything\b|\b(?:all|every|sab|saare|sabhi)\s+(?:the\s+|my\s+)?files?\b", re.I)
+_TO_TRASH = re.compile(r"\b(?:to|in|into)\s+(?:the\s+|my\s+|oculiz'?s\s+)?(?:trash|bin)\b", re.I)
+
+
+def plain(words: str, folders=()) -> bool:
+    """Code can read every word of this request, so a kind it names is "only these" (bug 144). Not when it also says
+    "everything", or does two things to two kinds ("trash the images and move the pdfs")."""
+    from . import intent
+
+    t = intent._NAMED.sub(" ", intent._strip_paths(words or "", " "))
+    for f in folders:  # the folder it is about, by its name ("in my Taxes folder")
+        name = os.path.basename(str(f).rstrip("/\\"))
+        t = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", " ", t, flags=re.I) if name else t
+    kinds = [k for k, w, _ in _F_KINDS if re.search(r"(?<!\w)(?:" + w + r")(?!\w)", t, re.I)]
+    does = _TO_TRASH.sub(" ", t)
+    if re.search(r"!(?=\S)", t):
+        return False  # "!pdf"
+    if kinds and (_ALL_FILES.search(t) or len(kinds) > 1 and _F_TRASH.search(does)
+                  and any(rx.search(does) for rx in (_F_MOVE, _F_COPY, _F_RENAME))):
+        return False
+    t = re.sub(r"(?<![\w.])[\w-]+(?:\.[\w-]+)*\.[a-z0-9]{1,5}\b", " ", t, flags=re.I)  # a file's own name
+    for rx in (_ONLY_KIND, _F_OLDER, _F_PATTERN, _KIND_WORD, _PLAIN_VERB, _PLAIN):
+        t = rx.sub(" ", t)
+    return not re.sub(r"[\s\d,.;:?\"'“”‘’()&]|!(?=\s|$)", "", t)
+
+
+def settled_kind(goal: str, folder: str = "") -> str:
+    """The kind of file a request limits its changes to (file_kind), when its words settle one."""
+    return file_kind(goal) if plain(goal, (folder,)) else ""
+
+
 def _kind_spec(on: str) -> dict:
     m = re.search(r"\|\s*(.+)$", on or "")
     out: dict = {}
@@ -310,12 +357,13 @@ ITEM = " | item"  # "files in /d/todo.txt | item": exactly this file or folder, 
 def settled(rules, words: str, items) -> tuple[ScopeRule, ...]:
     """Bug 139: a request's rules, with what the user's own `words` (as typed or heard clearly) settle marked: the kind
     of file they name, and each of `items` (refs.items: paths) for the same actions. A kind only a file's own name says
-    ("report.pdf") settles that file, not every PDF; words with an exception or a "don't" settle nothing."""
+    ("report.pdf") settles that file, not every PDF; words that aren't plain (an exception, a "don't") settle none."""
     from . import refs
 
-    if refs.excepts(words):
+    rest = refs.without_items(words, items)
+    if not plain(rest, {folder_of(r.on) for r in rules}):
         return tuple(rules)
-    kind = file_kind(refs.without_items(words, items))
+    kind = file_kind(rest)
     out = [replace(r, lifts=True) if kind and r.on.endswith(f" | {kind}") else r for r in rules]
     acts = dict.fromkeys(r.action for r in rules if folder_of(r.on))
     if kind:
@@ -355,7 +403,7 @@ def files_rules(goal: str, folder: str) -> tuple[ScopeRule, ...]:
     if _F_WRITE.search(g):
         acts.append("write")
     on = f"files in {folder}"
-    kind = file_kind(g)
+    kind = settled_kind(g, folder)
     # F68: the kind of file it names goes with every change except making a folder.
     return tuple(ScopeRule(a, on + (f" | {kind}" if kind and a != "make" else "")) for a in dict.fromkeys(acts))
 
@@ -381,7 +429,7 @@ def terminal_rules(goal: str, folder: str, have: tuple[ScopeRule, ...] = ()) -> 
     if not acts:
         return ()
     where = [folder] if folder else [str(folders.normalise(f)) for f in folders.saved()]
-    kind = file_kind(goal or "")
+    kind = settled_kind(goal or "", folder)
     return tuple(ScopeRule(a, f"files in {w}" + (f" | {kind}" if kind and a != "make" else ""))
                  for w in where if w for a in acts)
 
