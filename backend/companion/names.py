@@ -8,6 +8,8 @@ from __future__ import annotations
 import difflib
 import re
 
+from ..same_name import words as name_words
+
 
 def stem(w: str) -> str:
     w = w.lower()
@@ -20,7 +22,7 @@ def stem(w: str) -> str:
 def tokens(name: str) -> list[str]:
     """A file name's words, stemmed, without its extension."""
     base = name.rsplit(".", 1)[0] if "." in name[1:] else name
-    return [stem(t) for t in re.findall(r"[a-z0-9]+", base.lower())]
+    return [stem(t) for t in name_words(base)]
 
 
 def term_matches(term: str, toks: list[str]) -> bool:
@@ -38,7 +40,7 @@ def pattern_terms(pattern: str) -> tuple[list[str], str]:
     p = re.sub(r"\[[^\]]*\]", "", p)
     m = re.fullmatch(r"(.*?)\.([A-Za-z0-9]{1,5})", p.replace("*", "").replace("?", ""))
     base, ext = (m.group(1), m.group(2).lower()) if m else (p.replace("*", " ").replace("?", " "), "")
-    return [t for t in re.findall(r"[a-z0-9]+", base.lower()) if t], ext
+    return name_words(base), ext
 
 
 def loose_match(name: str, terms: list[str]) -> bool:

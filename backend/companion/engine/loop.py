@@ -25,7 +25,7 @@ import dataclasses
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
-from ...same_name import either, fold, program
+from ...same_name import either, fold, program, words as name_words
 from ..autopilot import errors, keys as keys_mod, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
@@ -769,7 +769,7 @@ def named_ref(line: str, obs: Optional[Observation]) -> tuple:
     ctl = obs.control(ref) if obs is not None else None
     if ctl is None:
         return bare, ""
-    words = lambda t: {w for w in _re.findall(r"[a-z0-9]+", (t or "").lower())}  # noqa: E731
+    words = lambda t: set(name_words(t))  # noqa: E731
     want, have = words(said), words(ctl.name or "")
     if not want or not have or want <= have or have <= want:
         return bare, ""
@@ -815,7 +815,7 @@ def field_for(ctl: Control, obs: Optional[Observation]) -> Optional[Control]:
 
     boxes = [c for c in obs.controls if (c.role or "").lower() in TYPE_ROLES and not c.hidden and not c.secure
              and "disabled" not in c.state]
-    words = lambda t: set(_re.findall(r"[a-z0-9]+", (t or "").lower()))  # noqa: E731
+    words = lambda t: set(name_words(t))  # noqa: E731
     want = words(ctl.name)
     if want:
         named = [b for b in boxes if want <= words(b.name)]

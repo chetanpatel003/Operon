@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 
+from ..same_name import words as name_words
 from .platform import fingerprint
 
 # The plan-step name match speaks the plan's text instead of a model-written
@@ -35,7 +36,7 @@ OFF_TARGET_LINE = "That wasn't it."
 
 
 def _norm(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    return " ".join(name_words(text))
 
 
 def _q(text: str) -> str:
@@ -62,11 +63,11 @@ def plan_step_control(text: str, controls: list[dict]) -> dict | None:
     named: dict[str, list[dict]] = {}
     for c in controls:
         n = _norm(str(c.get("name") or ""))
-        if len(n) < 2 or not re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", t):
+        if len(n) < 2 or not re.search(rf"(?<!\S){re.escape(n)}(?!\S)", t):
             continue
         named.setdefault(n, []).append(c)
     # "Chart" inside "Chart Style": the longer name is the one meant.
-    names = [n for n in named if not any(n != m and re.search(rf"(?<![a-z0-9]){re.escape(n)}(?![a-z0-9])", m)
+    names = [n for n in named if not any(n != m and re.search(rf"(?<!\S){re.escape(n)}(?!\S)", m)
                                          for m in named)]
     if len(names) != 1 or len(named[names[0]]) != 1:
         return None
@@ -114,7 +115,7 @@ def _asked_for(step: str, request: str) -> bool:
     name = _norm(m.group(1)) if m else ""
     low = _norm(req)
     return bool(re.search(r"\b(?:app|application|program)\b", low)) or (
-        len(name) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", low) is not None)
+        len(name) >= 3 and re.search(rf"(?<!\S){re.escape(name)}(?!\S)", low) is not None)
 
 
 def drop_closing_step(plan: list[str], request: str) -> list[str]:
