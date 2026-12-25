@@ -446,6 +446,26 @@ def translate_many(reply: str) -> list:
     return out
 
 
+_OPTIONS = (*_BUTTON_WORDS, *_COUNT_WORDS, *_MOD_WORDS, "1", '"a"', '["a", "b"]')  # one of each thing a line can go on with
+
+
+def may_become_another(line: str) -> bool:
+    """A command line with no newline yet could still become another command, by this file's own grammar: its last
+    number or bare word may be half of one ("click @2" of "click @22"), or options may follow it (a click's button, an
+    ask's choices). An aside after it ("click @2 — the panel") says the command itself is over."""
+    s = line.strip()
+    if without_aside(s) and not _reads(s):
+        return False
+    return s[-1:] not in ('"', "]") or any(_reads(f"{s} {more}") for more in _OPTIONS)
+
+
+def _reads(line: str) -> bool:
+    try:
+        return bool(_parse(line))
+    except _Bad:
+        return False
+
+
 def without_aside(line: str) -> str:
     """A command line with the model's own aside after it ("click @12 "Text" — the panel opens"): the part before
     the first dash or semicolon outside quotes, or "" when there is no such aside. Live, 23 Dec (Canva)."""
@@ -512,13 +532,6 @@ def is_sentence(line: str) -> bool:
     if not rest[:1].isalpha() or re.search(r"@\d|://", rest):
         return False
     words, stop = line.split(), full_stop(line)
-
-    def reads(text: str) -> bool:
-        try:
-            return bool(_parse(text))
-        except _Bad:
-            return False
-
     try:
         _, kind, _ = _verb([("word", w) for w in words])
     except _Bad:  # "Open the inbox": the language has only open url and open app
@@ -526,8 +539,8 @@ def is_sentence(line: str) -> bool:
     if kind in _NEEDED or kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP):
         return False
     if stop:
-        return len(words) > 2 and not reads(_FULL_STOP.sub("", line))
-    return len(words) >= SENTENCE_WORDS and kind not in (CommandKind.SAY, CommandKind.DONE) and not reads(" ".join(words[:2]))
+        return len(words) > 2 and not _reads(_FULL_STOP.sub("", line))
+    return len(words) >= SENTENCE_WORDS and kind not in (CommandKind.SAY, CommandKind.DONE) and not _reads(" ".join(words[:2]))
 
 
 def translate(reply: str) -> Parsed:
