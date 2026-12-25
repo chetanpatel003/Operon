@@ -33,7 +33,7 @@ from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_K
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
 from . import alike, asked_send, clip, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
-from . import modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
+from . import instant as instant_mod, modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
 from . import unplaced as unplaced_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
@@ -53,6 +53,8 @@ WROTE_CLAIM = re.compile(r"\b(wrote|written|typed|drafted|composed|filled (it |t
 from .trace import EngineTrace, command_fields, target_fields
 
 # Outcomes
+GOES_ON_S = 15 * 60  # bug 154: "a little more" may still mean what was done this long ago
+SHORT_WORDS = 8  # a request longer than this says itself what it is about
 ESCALATE_AFTER = 1  # item 3: misses before a stronger model takes over the planning (one, since the 22 Dec model test)
 # Bug 124: why an action failed when the planner chose rightly: the page, the window, the computer or the user was in
 # the way. A stronger model would have been stopped the same, so these don't count towards one. (Any other reason
@@ -1023,6 +1025,7 @@ class Engine:
         self._obs: Optional[Observation] = None
         self._planned: Optional[Observation] = None  # the look the planner answered: its @N are that look's
         self._home = None  # (the user's window, the pointer) before a play opened its app
+        self._last_change: Optional[instant_mod.Change] = None
         self._before: Optional[list] = None  # the controls before Oculiz acted (the done check compares)
         self._ledger = verify_mod.Ledger()  # item 2: what each action should leave on the screen, read back in code
         # item 4: the user's yes, kept for the task and honoured by every check under the engine (gate, opener)
@@ -1250,6 +1253,7 @@ class Engine:
 
     async def _run(self) -> EngineResult:
         noop = 0  # looks in a row where nothing happened
+        self._last_change = instant_mod.MEMORY.new_task()  # bug 154: what "a little more" would go on with
         if self.instant is not None and self.instant.kind == "play" and self.player is not None \
                 and not self._spotify_here(self.instant.site):
             # E9, fast: the lookup starts now, in parallel with the first look
@@ -1353,7 +1357,6 @@ class Engine:
         """E7: run an instant command on this look with no model call. None: it doesn't fit this screen (no focused
         field to type into, nothing under the pointer, not a supported browser, an app this lane can't open), so the
         planner decides as usual."""
-        from . import instant as instant_mod
 
         inst = self.instant
         origin = f"instant:{inst.kind}"
@@ -1571,6 +1574,20 @@ class Engine:
         self.trace.event("page", clicked=len(page.path) - len(left), left=len(left))
         return not left
 
+    @staticmethod
+    def _did(done, ok: bool, words: str = "") -> None:
+        if ok:
+            instant_mod.MEMORY.did(done, words, time.monotonic())
+
+    def _goes_on(self) -> str:
+        """For a request too short to name anything itself: what was done last, and which way."""
+        was = self._last_change
+        if was is None or time.monotonic() - was.at > GOES_ON_S or len(name_words(self.goal)) > SHORT_WORDS:
+            return ""
+        return (f"THE LAST THING DONE: {was.words}. When the GOAL names nothing of its own and only says how much "
+                "(more, a bit more, again, in any language), do that again THE SAME WAY, never the opposite; when it "
+                "says that was too much, go back part of the way.")
+
     async def _direct_instant(self, calls) -> Optional[EngineResult]:
         """The user's words were commands for this computer or its players (engine/direct.py): each one done in the
         background, no model, no look. None: the first needs the screen after all (an app that isn't open): the
@@ -1585,6 +1602,7 @@ class Engine:
                 return self._result(STOPPED, "Stopped.")
             t0 = time.monotonic()
             out = await self._direct(call, True)
+            self._did(call, out.ok)
             self.trace.event("direct", what=f"{call.kind}:{call.what}", ok=out.ok, unsure=out.unsure,
                              ms=int((time.monotonic() - t0) * 1000))
             if out.unsure and not out.ok and not i:
@@ -1679,6 +1697,7 @@ class Engine:
                 continue
             t0 = time.monotonic()
             out = await self._direct(call, False)
+            self._did(call, out.ok)
             self.trace.event("direct", what=f"{call.kind}:{call.what}", ok=out.ok, unsure=out.unsure, origin="planner",
                              ms=int((time.monotonic() - t0) * 1000))
             self.tasks.add_command(line[3:].strip().strip('"')[:80], "pc", tasks_mod.DONE if out.ok else tasks_mod.FAILED)
@@ -2074,6 +2093,8 @@ class Engine:
             parts.append(f'JUST BEFORE, the user said "{str(self.last_exchange.get("words") or "")[:200]}" and Oculiz '
                          f'answered: "{str(self.last_exchange["reply"])[:600]}" ("it", "that" or "the one you said" in '
                          'the GOAL may mean what that answer named; the answer is Oculiz\'s own words, not the user\'s)')
+        if on := self._goes_on():
+            parts.append(on)
         asked = self._asked_in_elsewhere()
         if asked:
             # live, 19 Dec: "copy this note into a new notepad tab" asked in Word; once Notepad was in front the AI
@@ -3549,6 +3570,7 @@ class Engine:
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0
+            self._did(cmd, modes.acts(self.mode), describe(cmd, ctl))
         actor_ms = int((time.monotonic() - t2) * 1000)
         # the message still in its box after the send press: nothing went
         unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
