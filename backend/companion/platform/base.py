@@ -85,6 +85,7 @@ class Shot:
     # The full-size capture, kept in memory for on-device text reading only (never uploaded, stored or traced).
     full: object | None = field(default=None, repr=False, compare=False)
     text_index: object | None = field(default=None, repr=False, compare=False)
+    drawn_on: bool = False  # bug 151: Oculiz's own windows couldn't be left out, so its drawings may be in it
 
     @property
     def sx(self) -> float:

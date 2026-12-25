@@ -1621,43 +1621,33 @@ pub fn set_active(active: bool) {
 }
 
 const WDA_NONE: u32 = 0;
-/// When the hide was asked for, so a hide that's never undone (a page
-/// reload mid-turn) still clears itself.
-static CAPTURE_HIDDEN_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
-
-/// Hide every overlay from screen capture while Oculiz takes its own
-/// screenshot, and show them again right after. Outside that moment the
-/// overlays appear in the user's screenshots like any other window.
-pub fn set_capture_hidden(hidden: bool) {
+/// Hide Oculiz's own windows from screen capture while it takes its own
+/// picture, and show them again right after. Outside that moment they
+/// appear in the user's screenshots like any other window.
+pub fn set_capture_hidden(by: crate::capture_hide::By, hidden: bool) {
     if TEST_MODE.load(Ordering::Relaxed) {
         return;
     }
+    crate::capture_hide::ask(by, hidden, protect_windows);
+}
+
+fn protect_windows(hidden: bool) {
     let Some(app) = APP.get() else { return };
-    let slot = CAPTURE_HIDDEN_AT.get_or_init(|| Mutex::new(None));
-    if let Ok(mut s) = slot.lock() {
-        *s = if hidden { Some(Instant::now()) } else { None };
-    }
     let affinity = if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-    for d in displays() {
-        if let Some(w) = app.get_webview_window(&label(d.index)) {
+    let labels = displays().into_iter().map(|d| label(d.index)).chain(["overlay".into(), "quickpanel".into()]);
+    for l in labels {
+        if let Some(w) = app.get_webview_window(&l) {
             unsafe {
                 SetWindowDisplayAffinity(hwnd_of(&w), affinity);
             }
         }
     }
-    if hidden {
-        // Safety net: never leave the overlays invisible to capture for long.
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(12));
-            let stale = CAPTURE_HIDDEN_AT
-                .get()
-                .and_then(|s| s.lock().ok().map(|t| t.map(|t| t.elapsed() >= Duration::from_secs(12)).unwrap_or(false)))
-                .unwrap_or(false);
-            if stale {
-                set_capture_hidden(false);
-            }
-        });
-    }
+}
+
+/// The affinity is set straight away; the picture is made from the next frame Windows draws.
+pub fn capture_hidden_applied() -> bool {
+    std::thread::sleep(Duration::from_millis(35));
+    true
 }
 
 /// The type box needs real keyboard focus: let this overlay activate, take

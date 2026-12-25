@@ -23,6 +23,7 @@ mod companion;
 #[path = "companion_mac.rs"]
 mod companion;
 
+mod capture_hide; // bug 151: Oculiz's own windows stay out of its pictures
 mod shell_socket;
 mod nav_guard; // F75: each window shows only its own page
 mod capabilities_check; // T7: tests only
@@ -153,6 +154,20 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
             #[cfg(not(any(windows, target_os = "macos")))]
             {
                 let _ = (x, y);
+                false
+            }
+        }
+        // Bug 151: around each picture the backend takes; answered once the windows are really out of view.
+        "capture" => {
+            let Some(hidden) = req.get("hidden").and_then(|v| v.as_bool()) else { return false };
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                companion::set_capture_hidden(capture_hide::By::Picture, hidden);
+                !hidden || companion::capture_hidden_applied()
+            }
+            #[cfg(not(any(windows, target_os = "macos")))]
+            {
+                let _ = hidden;
                 false
             }
         }
@@ -656,7 +671,7 @@ fn companion_focus(window: tauri::WebviewWindow, focus: bool) {
 #[tauri::command]
 fn companion_capture_hidden(hidden: bool) {
     #[cfg(any(windows, target_os = "macos"))]
-    companion::set_capture_hidden(hidden);
+    companion::set_capture_hidden(capture_hide::By::Page, hidden);
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = hidden;
 }

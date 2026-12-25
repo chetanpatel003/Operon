@@ -11,6 +11,7 @@
 //!   {"id": 3, "op": "watch"}                -> {"id": 3, "ok": true}, then events
 //!   {"id": 4, "op": "key", "key": "space"}  -> one key: space, return or tab only (phase 5)
 //!   {"id": 5, "op": "type", "text": ".."}   -> types text into the focused field (at most TYPE_MAX chars)
+//!   {"id": 6, "op": "capture", "hidden": true} -> Oculiz's own windows are out of screen captures (bug 151)
 //!
 //! Watch events are what the user did, never what they typed:
 //!   {"event": "key_pressed", "mods": ["cmd", ...]}   (no key code, no character)

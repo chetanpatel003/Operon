@@ -15,6 +15,7 @@ from __future__ import annotations
 from .base import EMPTY_WINDOW, Held, Monitor, Shot, Windows, display_of, monitor_at
 from .base import NoShell, NotAttempted, Unsure
 from .shell import ShellClient
+from .unseen import Unseen, mark
 from .watch import Poller
 
 
@@ -226,6 +227,7 @@ class WinPlatform:
     def __init__(self, src=None) -> None:
         self.src = src or WinSource()
         self.shell = ShellClient() if src is None else None  # the Rust shell's pipe (T2)
+        self.unseen = Unseen(self.shell)  # bug 151
 
     def _map(self) -> DpiMap:
         return DpiMap(self.src.monitors() or [Monitor(0, 0, 0, 1920, 1080, 1.0, True)])
@@ -531,16 +533,19 @@ class WinPlatform:
         x, y, w, h = rect
         m = self._map()
         (px, py), (qx, qy) = m.to_phys(x, y), m.to_phys(x + w, y + h)
-        return self.src.grab_area((px, py, qx - px, qy - py))
+        with self.unseen() as clean:
+            return mark(self.src.grab_area((px, py, qx - px, qy - py)), clean)
 
     def capture(self, display: Monitor) -> Shot | None:
         """The capture is of the physical display; the Shot maps its pixels to logical points."""
         dm = self._map()
-        shot = self.src.grab(dm.monitor_phys(display))
+        with self.unseen() as clean:
+            shot = self.src.grab(dm.monitor_phys(display))
         if shot is None:
             return None
         logical = dm.monitor_log(display.index) or display
-        return Shot(b64=shot.b64, w=shot.w, h=shot.h, monitor=logical, taken_at=shot.taken_at, full=shot.full)
+        return Shot(b64=shot.b64, w=shot.w, h=shot.h, monitor=logical, taken_at=shot.taken_at, full=shot.full,
+                    drawn_on=not clean)
 
     def health(self) -> dict:
         return self.src.permissions()
