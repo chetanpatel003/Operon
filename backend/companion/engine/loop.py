@@ -3183,8 +3183,8 @@ class Engine:
                     raise _Replan()  # an app this computer can't open by that name: the planner decides
                 if not any(fold(cmd.app) in fold(a) and "ISN'T AN APP" in a for a in self._answers):
                     # Jarvis: no such app here: its website instead (once), never a dead end
-                    self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: use its website instead '
-                                         "(open url), then finish the job there.")
+                    self._answers.append(f'"{cmd.app}" ISN\'T AN APP ON THIS COMPUTER: '
+                                         + await self._instead_of(cmd.app))
                     raise _Replan()
             raise _Finish(self._result(FAILED, "I couldn't open that."))
         self._stale = True
@@ -3218,8 +3218,22 @@ class Engine:
         except Exception:
             return
         if new is None:
+            if line := getattr(self.opener, "no_window", ""):  # bug 155: never on in the window that was in front
+                self.trace.event("open", phase="no_window")
+                raise _Finish(self._result(DONE if just_open(self.goal) else FAILED, line))
             return
         await self._use_window(new)
+
+    async def _instead_of(self, app: str) -> str:
+        near = getattr(self.opener, "near", None)
+        try:
+            names = await asyncio.to_thread(near, app) if callable(near) else []
+        except Exception:
+            names = []
+        if not names:
+            return "use its website instead (open url), then finish the job there."
+        return (f"the nearest here: {', '.join(chr(34) + n + chr(34) for n in names)}. Open that one if it is surely what "
+                "the user means, else ask, with these as the choices; its website (open url) only if none is.")
 
     async def _use_window(self, new) -> None:
         """The one way the engine moves to another window's driver: the planner's view and every action (the actor:

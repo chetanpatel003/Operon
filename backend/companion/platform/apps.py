@@ -12,6 +12,7 @@ one is possible. Tier 3 (asks first) is the gate's job, not this module's.
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -19,9 +20,11 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 
-from ...same_name import fold, program
+from ...same_name import fold, program, words as name_words
 from . import files as F
 from . import links
 from . import proc
@@ -69,6 +72,44 @@ def _mac_apps() -> dict[str, str]:
         except OSError:
             continue
     return out
+
+
+@lru_cache(maxsize=1024)
+def _info(path: str, _changed: float) -> dict:
+    try:
+        with open(os.path.join(path, "Contents", "Info.plist"), "rb") as f:
+            got = plistlib.load(f)
+        return got if isinstance(got, dict) else {}
+    except Exception:  # none, or not one: nothing is known about it
+        return {}
+
+
+def about(path: str) -> dict:
+    """What an app on a Mac says about itself (its Info.plist); {} when it can't be read."""
+    try:
+        return _info(path, os.path.getmtime(os.path.join(path, "Contents", "Info.plist")))
+    except OSError:
+        return {}
+
+
+def _says(path: str, key: str) -> bool:
+    return str(about(path).get(key, "")).strip().lower() in ("1", "true", "yes")
+
+
+def never_shows(path: str) -> bool:
+    """A helper that runs in the background only and can't show a window (bug 155: "open Claude Code" started "Claude
+    Code URL Handler", and nothing came up). A menu-bar app (LSUIElement) is a real app and may show one."""
+    return _says(path, "LSBackgroundOnly")
+
+
+def in_menu_bar(name: str, os_name: str | None = None) -> bool:
+    path = None if _win(os_name) else find_app(name, os_name)
+    return bool(path) and _says(path, "LSUIElement")
+
+
+def bundle_id(name: str, os_name: str | None = None) -> str:
+    path = None if _win(os_name) else find_app(name, os_name)
+    return str(about(path).get("CFBundleIdentifier") or "") if path else ""
 
 
 def _start_menu_dirs() -> list[str]:
@@ -137,13 +178,13 @@ def also(name: str) -> list[str]:
 def find_app(name: str, os_name: str | None = None, exact: bool = False) -> str | None:
     """The installed app a name means ("Spotify", "winword", "calc", "zoom.us"), or None. exact: only its own name or
     another it goes by (SAME_APP), never the start of one ("page" isn't Pages)."""
-    apps = _win_apps() if _win(os_name) else _mac_apps()
+    apps, win = _win_apps() if _win(os_name) else _mac_apps(), _win(os_name)
     keys = also(name)
     for key in keys:
-        if key in apps:
+        if key in apps and (win or not never_shows(apps[key])):
             return apps[key]
     n = keys[0] if keys else ""
-    starts = [] if exact else [k for k in apps if k.startswith(n) and len(n) >= 3]
+    starts = [] if exact else [k for k in apps if k.startswith(n) and len(n) >= 3 and (win or not never_shows(apps[k]))]
     if len(starts) == 1:
         return apps[starts[0]]
     if _win(os_name):
@@ -155,6 +196,22 @@ def find_app(name: str, os_name: str | None = None, exact: bool = False) -> str 
         fresh = _shell_apps(fresh=True) if old else {}  # just installed?
         return next((fresh[k] for k in keys if k in fresh), None)
     return None
+
+
+def near(name: str, os_name: str | None = None, most: int = 3) -> list[str]:
+    """The installed apps whose name is nearly this one, the nearest first: every word of one is in the other ("Claude"
+    for "Claude Code"), or a letter or two apart."""
+    said = name_words(name)
+    out = []
+    for path in dict.fromkeys((_win_apps() if _win(os_name) else _mac_apps()).values()):
+        if not _win(os_name) and never_shows(path):
+            continue
+        shown = app_name(path)
+        has = name_words(shown)
+        alike = SequenceMatcher(None, " ".join(said), " ".join(has)).ratio()
+        if said and has and (set(has) <= set(said) or set(said) <= set(has) or alike >= 0.8):
+            out.append((alike, shown))
+    return [n for _a, n in sorted(out, key=lambda x: (-x[0], x[1].lower()))][:most]
 
 
 def display_name(name: str, os_name: str | None = None) -> str:

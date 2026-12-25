@@ -322,7 +322,7 @@ async def _driver(turn, host, mode: Mode, here: bool = False):
 
 FRONT_WAIT_S = 4.0
 FORWARD_WAIT_S = 1.5  # an open-only task: how long what opened gets to come forward on its own
-APP_WAIT_S = 20.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
+APP_WAIT_S = 12.0  # live, 18 Dec: Outlook (new) took longer than FRONT_WAIT_S; Calculator, in front, was driven
 
 
 # Browser processes (Windows exe names) and macOS bundle ids: where an opened page shows
@@ -345,8 +345,60 @@ def _is_what_opened(front: dict, want: tuple[str, str]) -> bool:
         names = {program(front.get(k)) for k in ("process", "app", "bundle_id")}
         return bool(names & BROWSER_APPS)
     if kind == "app":
-        return app_window([front], app) is not None
+        return _opened_window([front], app) is not None
     return True
+
+
+def _opened_window(stack, app: str) -> Optional[dict]:
+    """app_window, else (on a Mac) the window of the very app the open started, whatever its process is called."""
+    w = app_window(stack, app)
+    if w is not None or not _is_mac():
+        return w
+    from ..platform import apps
+
+    try:
+        own = apps.bundle_id(app).lower()
+    except Exception:
+        own = ""
+    return next((w for w in stack or () if own and isinstance(w, dict) and w.get("hwnd") and w.get("pid")
+                 and str(w.get("bundle_id") or "").lower() == own and not not_a_target(w)), None)
+
+
+def _nothing_came_up(turn, app: str) -> bool:
+    """The app that was opened has no window, and no other has come up since: what is in front is what was there."""
+    from .. import platform
+
+    titles = getattr(turn, "engine_titles", None)
+    try:
+        wins = platform.get().windows()
+        stack = [w for w in wins.stack or () if isinstance(w, dict) and w.get("hwnd") and not not_a_target(w)]
+    except Exception:
+        return False
+    return titles is not None and _opened_window(stack, app) is None \
+        and all(int(w["hwnd"]) in titles for w in stack) \
+        and int((wins.front or {}).get("hwnd") or 0) == int(getattr(turn, "engine_front_hwnd", 0) or 0)
+
+
+async def _shows_a_window(turn, app: str, say=None) -> bool:
+    """Bug 155 (live, 25 Dec): an app that never shows a window was waited for in silence for up to 24 s, and the task
+    would then have gone on in whatever was in front. The user is told while it is waited for; a menu-bar app gets no
+    longer wait, since it may have no window at all. False: it has none, and the task can't go on in it."""
+    from ..platform import apps
+
+    if not _nothing_came_up(turn, app):
+        return True
+    try:
+        tray = await asyncio.to_thread(apps.in_menu_bar, app)
+    except Exception:
+        tray = False
+    if not tray:
+        if say is not None:
+            await say(f"Waiting for {app[:40]} to come up.")
+        if await _wait_for_app_window(app) or not _nothing_came_up(turn, app):
+            return True
+    turn.engine_no_window = f"{app[:40]} is open in the menu bar. It has no window for me to work in." if tray else \
+        f"I opened {app[:40]}, but it hasn't shown a window, so I've stopped."
+    return False
 
 
 async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> bool:
@@ -357,7 +409,7 @@ async def _wait_for_app_window(app: str, limit_s: Optional[float] = None) -> boo
     t_end = time.monotonic() + (APP_WAIT_S if limit_s is None else limit_s)
     while time.monotonic() < t_end:
         try:
-            if app_window(platform.get().windows().stack, app) is not None:
+            if _opened_window(platform.get().windows().stack, app) is not None:
                 return True
         except Exception:
             return False
@@ -402,7 +454,8 @@ async def _wait_for_new_front(before: int, limit_s: float = FRONT_WAIT_S, want: 
             return True
         if turn is not None and time.monotonic() - t0 > BEHIND_AFTER_S:
             stack = getattr(wins, "stack", None)
-            if (want[0] == "browser" and _opened_behind(turn, stack)) or (want[0] == "app" and app_window(stack, want[1])):
+            if (want[0] == "browser" and _opened_behind(turn, stack)) \
+                    or (want[0] == "app" and _opened_window(stack, want[1])):
                 return False  # it is up, behind: no use waiting longer, it is brought forward
         await asyncio.sleep(0.25)
     return False
@@ -509,7 +562,7 @@ def _bring_forward_what_opened(turn, browser: bool = False) -> None:
     if app:
         # live, 18 Dec: "Open Outlook ..." with Outlook already open: the launch only asked Windows to show it, Windows
         # kept the Claude app in front, and Outlook was opened three times. The app's own window, forward.
-        w = app_window(stack, app)
+        w = _opened_window(stack, app)
         if w is not None:
             try:
                 shown = bool(P.show_window(w))
@@ -596,18 +649,20 @@ async def _page_window(turn, url: str) -> Optional[dict]:
         await asyncio.sleep(0.25)
 
 
-async def _rebind(turn, host, mode: Mode):
+async def _rebind(turn, host, mode: Mode, say=None):
     """G1: the window in front after an open, ready to act on: the web lane's gate attached (act() and the gate).
     Jarvis: an app takes a moment to come up (Spotify, Word); until a new usable window is in front (not the one
-    worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S."""
+    worked in before, not Oculiz's, not another app's overlay), look again, for up to FRONT_WAIT_S. None, and
+    turn.engine_no_window says why, when the app shows none."""
     before = int(getattr(turn, "engine_front_hwnd", 0) or 0)
     want = _opened_kind(turn)
     turn.engine_opened_kind = ""
     reused = bool(getattr(turn, "engine_reused", False))
     turn.engine_reused = False
     if DRIVER_FACTORY is None and before and not reused and not await _wait_for_new_front(before, want=want, turn=turn):
-        if want[0] == "app":
-            await _wait_for_app_window(want[1])
+        if want[0] == "app" and not await _shows_a_window(turn, want[1], say):
+            turn.engine_opened_app = ""
+            return None
         _bring_forward_what_opened(turn, browser=want[0] == "browser")
     url, turn.engine_opened_url = str(getattr(turn, "engine_opened_url", "") or ""), ""
     page = await _page_window(turn, url) if DRIVER_FACTORY is None and want[0] == "browser" and url else None
@@ -881,6 +936,16 @@ class OpenHost:
         self.turn, self.host = turn, host
         self.reused = False  # the last open_app only brought a window already open forward
 
+    @property
+    def no_window(self) -> str:
+        """What to tell the user when the app just opened shows no window ("" when it does)."""
+        return str(getattr(self.turn, "engine_no_window", "") or "")
+
+    def near(self, name: str) -> list[str]:
+        from ..platform import apps
+
+        return apps.near(name)
+
     async def open_url(self, url: str, named: bool = False) -> str:
         from urllib.parse import urlsplit
 
@@ -968,7 +1033,7 @@ class OpenHost:
 
         if not private.allows_app(name):
             return "private"  # Private mode: only the shared app opens
-        self.reused = False
+        self.reused, self.turn.engine_no_window = False, ""
         if self.use_open(name):
             self.reused = True  # its window came forward as it was: nothing new was opened (the engine says so)
             return "ok"
@@ -1142,7 +1207,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  live=config.live_on(), instant=inst, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
-                 rebind=lambda: _rebind(turn, host, mode), forward=lambda: _forward_opened(turn),
+                 rebind=lambda: _rebind(turn, host, mode, ui.say), forward=lambda: _forward_opened(turn),
                  files=FILES_FACTORY(turn, host) if FILES_FACTORY is not None else FilesHost(turn, host),
                  jobs=JOBS_FACTORY(turn, host) if JOBS_FACTORY is not None else JobsHost(turn, host),
                  direct=lambda call, named: direct_mod.run(call, turn, host, named=named), office=office)
