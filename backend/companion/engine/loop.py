@@ -31,7 +31,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import alike, asked_send, clip, open_doc, orders, refind, surface as surface_mod
+from . import alike, asked_send, clip, closing, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
 from . import unplaced as unplaced_mod
@@ -982,6 +982,7 @@ class Engine:
                  instant=None, pointer=None, player=None, opener=None, rebind=None, files=None, jobs=None, direct=None, office=None,
                  forward=None, clock=time.monotonic) -> None:
         self.goal = goal
+        self._closings = closing.Closings()  # bug 156: never more than was asked
         # Bug 9 (live, 24 Dec): "Yeah. Do it for me." after "help me with the Splitwise sync steps on this page" was
         # planned with only its own words, read step 1 out again and acted on nothing. A follow-up that carries its
         # task on brings the task's earlier request, the user's own words, to the planner and the scope (`request`).
@@ -2554,6 +2555,11 @@ class Engine:
             return
         await self._command(cmd, t0)
 
+    def _said(self) -> list[str]:
+        """The user's own words in this task: the request, and what they answered."""
+        mark = "THE USER ANSWERED:"
+        return [self.goal] + [a[len(mark):] for a in self._answers if a.startswith(mark)]
+
     async def _keyboard_box(self) -> Optional[Control]:
         """The box that typing with no box named goes into. After a click on a point, as the planner called it: the
         keyboard may not have moved there yet. Else read fresh, or off a look nothing was done since."""
@@ -2595,6 +2601,10 @@ class Engine:
             self.trace.event("line", ok=False, reason="closes_every_tab")
             self._answers.append(f'@{ctl.ref} "{ctl.name}" CLOSES THE WHOLE BROWSER WINDOW AND ALL ITS TABS. The user '
                                  "asked to close one thing: close only its tab, or write done if it is already closed.")
+            raise _Replan()
+        if self.mode != Mode.DRY_RUN and (more := self._closings.note(cmd, ctl, self._obs, self._said(), self._stale)):
+            self.trace.event("line", ok=False, reason="closes_more")
+            self._answers.append(more)
             raise _Replan()
         if cmd.kind == CommandKind.TYPE and self.mode != Mode.DRY_RUN:
             wrong = right_box.not_here(cmd, ctl or self._clicked or await self._keyboard_box(), self._obs, self.request,
@@ -3563,6 +3573,7 @@ class Engine:
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0
+            self._closings.closed(cmd, ctl, self._obs, self._said())
         actor_ms = int((time.monotonic() - t2) * 1000)
         # the message still in its box after the send press: nothing went
         unsent = await self._still_in_box(unsent) if unsent and res.ok else ""
