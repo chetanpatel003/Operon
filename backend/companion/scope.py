@@ -344,14 +344,40 @@ def off_kind(scope: Scope, action: str, path: str) -> str:
     file = normalise_path(path)
     said = [r for r in scope.rules if r.action == action and "|" in r.on and folder_of(r.on)
             and within(path, folder_of(r.on))]
-    own = [r for r in said if r.lifts and r.allows and fits_kind(r.on, file)]
+    own = [r for r in said if (_opens(r, file) if r.on.endswith(OPEN) else r.lifts and r.allows
+                               and fits_kind(r.on, file))]
     for r in said:
-        if not r.on.endswith(ITEM) and not fits_kind(r.on, file) and not any(r.lifts or o.at > r.at for o in own):
+        if r.on.endswith((ITEM, OPEN)) or fits_kind(r.on, file):
+            continue
+        if not any((r.lifts and o.allows) or o.at > r.at for o in own):
             return kind_label(r.on)
     return ""
 
 
 ITEM = " | item"  # "files in /d/todo.txt | item": exactly this file or folder, named or pointed at by the user
+
+
+OPEN = " | open"  # bug 145: the user's own request that isn't plain; it allows nothing by itself
+
+
+def _opens(r: ScopeRule, file: str) -> bool:
+    return not any(within(file, folder_of(h)) and fits_kind(h, file) for h in r.held)
+
+
+def opened(rules, words: str, items) -> tuple[ScopeRule, ...]:
+    """Bug 145: "trash everything except todo.txt" after "trash the pdfs" is a request of its own, so the older limit
+    doesn't rule it. Only for a change that says which files (a file, a kind, "everything"), in words that aren't plain:
+    "clean up the rest" says none. What it names may be what to keep, so an older limit still holds that."""
+    from . import refs
+
+    rest, folders = refs.without_items(words, items), {folder_of(r.on) for r in rules} - {""}
+    kind = file_kind(rest)
+    if plain(rest, folders) or not (kind or items or _ALL_FILES.search(rest)):
+        return ()
+    named = tuple(f"files in {p}{ITEM}" for p in items if "|" not in p)
+    return tuple(ScopeRule(r.action, f"files in {folder_of(r.on)}{OPEN}", allows=False,
+                           held=(*named, *([f"files in {folder_of(r.on)} | {kind}"] if kind else [])))
+                 for r in rules if folder_of(r.on))
 
 
 def settled(rules, words: str, items) -> tuple[ScopeRule, ...]:
