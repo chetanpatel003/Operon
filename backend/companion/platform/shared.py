@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 import time
 
+from ...same_name import words as name_words
+
 MAX_ELEMENTS = 110
 COVER_SHARE = 0.05  # with no point asked about: a window over less of the task's window than this isn't what covers it
 
@@ -63,11 +65,11 @@ def _stem(w: str) -> str:
 def query_words(text: str) -> set[str]:
     # "PivotTable" -> "Pivot Table", "e-mail" -> "email": app names often join words.
     text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text or "").replace("-", "")
-    return {_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3 and w not in _STOP}
+    return {_stem(w) for w in name_words(text) if len(w) >= 3 and w not in _STOP}
 
 
 def _squash(text: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+    return "".join(name_words(text))
 
 
 def prioritise(controls: list[dict], query: str, limit: int) -> list[dict]:

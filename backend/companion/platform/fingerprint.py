@@ -13,8 +13,9 @@ window. Boxes are never compared.
 
 from __future__ import annotations
 
-import re
 from difflib import SequenceMatcher
+
+from ...same_name import words as name_words
 
 THRESHOLD = 0.6
 NAME_WEIGHT = 0.65
@@ -42,7 +43,7 @@ def fingerprint(control: dict) -> dict:
 
 
 def _norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).strip()
+    return " ".join(name_words(name))
 
 
 def name_score(a: str, b: str) -> float:

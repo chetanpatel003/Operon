@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Optional
 
 from ... import paths, skills
+from ...same_name import file_name
 
 MAX_ROUTINES = 50
 MAX_NAME = 60
@@ -45,7 +46,7 @@ def _dir() -> Path:
 
 
 def slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:40]
+    return file_name(name, 40)
 
 
 def clean_name(name: str) -> str:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 
 
 def visible(text: str) -> str:
@@ -97,6 +98,58 @@ def in_words(name: str) -> bool:
 
 
 def letters(name: str) -> str:
-    """Only the letters and digits (a-z, 0-9) of a name, for looser matching. Symbols go before NFKC spells them out
-    ("Acrobat™" is "acrobat", not "acrobattm")."""
-    return re.sub(r"[^a-z0-9]", "", fold(re.sub(r"[^\w\s]", "", visible(name))))
+    """Only the letters and digits of a name, as words() reads them. Symbols go before NFKC spells them out ("Acrobat™"
+    is "acrobat", not "acrobattm")."""
+    s = visible(name)
+    if not s.isascii():
+        s = "".join(c for i, c in enumerate(s) if re.match(r"[\w\s]", c) or (_is_mark(c) and _after_own(s, i)))
+    return "".join(words(fold(s)))
+
+
+def _after_own(s: str, i: int) -> bool:
+    """The mark at `i` is written on another script's letter."""
+    while i and _is_mark(s[i]):
+        i -= 1
+    return _own_letter(s[i])
+
+
+def file_name(name: str, most: int) -> str:
+    """A name as part of a file's name: its words with dashes between ("" for none), at most `most` characters and few
+    enough bytes for any disk."""
+    return "-".join(words(name))[:most].encode()[:200].decode(errors="ignore").strip("-")
+
+
+@lru_cache(maxsize=4096)
+def _own_letter(c: str) -> bool:
+    """A letter or digit of a script other than Latin, by its Unicode category. Latin letters beyond a-z ("é", "ø", a
+    full-width "ａ") aren't: names have always been compared without them, and still are ("Café" as "caf")."""
+    if c.isascii() or not (unicodedata.category(c)[0] == "L" or unicodedata.category(c) == "Nd"):
+        return False
+    return not (unicodedata.normalize("NFKD", c)[0].isascii() or "LATIN" in unicodedata.name(c, ""))
+
+
+def _is_mark(c: str) -> bool:
+    return unicodedata.category(c)[0] == "M" and not "\ufe00" <= c <= "\ufe0f"  # those pick how a sign is drawn
+
+
+def words(name: str) -> list[str]:
+    """The words of a name for looser matching, lower case: runs of a-z and 0-9, and runs of any other script's letters
+    and digits with the marks written on them (a vowel sign is part of its word). Bug 94: only a-z and 0-9 were kept, so
+    every Hindi, Russian or Chinese name was the same empty one."""
+    s = str(name or "").lower()
+    if s.isascii():
+        return re.findall(r"[a-z0-9]+", s)
+    out, run, own = [], "", False  # own: the run is of another script than Latin
+    for c in s:
+        if own and (_is_mark(c) or unicodedata.category(c) == "Cf"):
+            run += c if _is_mark(c) else ""  # an invisible mark inside a word is part of its spelling
+            continue
+        # a sign that modifies a letter ("ー", but also the apostrophe of "donʼt") is one only after its own script's
+        latin, other = c.isascii() and c.isalnum(), _own_letter(c) and (own or unicodedata.category(c) != "Lm")
+        if run and (not (latin or other) or other != own):
+            out.append(run)
+            run = ""
+        if latin or other:
+            run += c
+        own = other
+    return [unicodedata.normalize("NFC", w) for w in (*out, run) if w]

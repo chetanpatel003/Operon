@@ -22,6 +22,8 @@ import ast
 import re
 from dataclasses import dataclass, field
 
+from ..same_name import words as name_words
+
 MAX_LABEL = 40
 MAX_SAY = 400
 MAX_NEXT = 3
@@ -331,11 +333,8 @@ def build(name: str, args: list, kwargs: dict, canvas: Canvas) -> Command | None
     return None
 
 
-_WORDS = re.compile(r"[a-z0-9]+")
-
-
 def _words(t: str) -> set[str]:
-    return {w for w in _WORDS.findall((t or "").lower()) if w not in {"the", "a", "an", "button", "icon", "here", "click", "this"}}
+    return {w for w in name_words(t) if w not in {"the", "a", "an", "button", "icon", "here", "click", "this"}}
 
 
 def name_score(label: str, name: str) -> float:

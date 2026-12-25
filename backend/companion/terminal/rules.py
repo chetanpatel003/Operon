@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 
+from ...same_name import words as name_words
 from .. import folders, names, sites
 from ..platform import apps
 from ..platform import files as F
@@ -336,7 +337,7 @@ def answer(text: str, home: str, win: bool = False) -> Rules | None:
     if exact and not hits:
         # "Q3 report.xlsx" for "Q3 Reports.xlsx": the name's words, and its extension
         base, ext = exact.rsplit(".", 1)
-        words_ = [w for w in re.findall(r"[a-z0-9]+", base.lower()) if w not in _STOP]
+        words_ = [w for w in name_words(base) if w not in _STOP]
         for r in roots:
             for p, name, is_dir in _walk(r):
                 if not is_dir and name.lower().endswith("." + ext.lower()) and _matches(name, False, words_, "", ""):
