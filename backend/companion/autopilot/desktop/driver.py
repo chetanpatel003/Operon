@@ -33,6 +33,7 @@ import re
 import time
 from typing import Optional
 
+from .... import apps
 from ... import escalate, platform, readback
 from ...platform import fingerprint as fp_mod
 from ...platform.base import Held, is_full_screen
@@ -121,6 +122,11 @@ class DesktopDriver:
         self.host = WindowHost(base, self.scope)
         self.signals = Signals(lambda: platform.get().cursor(), cancel=getattr(turn, "cancel", None))
         self.signals.start(watch=getattr(base, "watch", None) if watch else None, poll=poll)
+        self._card: Optional[dict] = None  # how the last card ended, until something is done after it (_card_ended)
+        self.scope.user_left = self._user_left
+        from ... import act as act_mod
+
+        act_mod.CONFIRMS.on_end(self._card_ended)
         self._refs = ctl.Refs()
         self._raw: dict[int, dict] = {}
         self._looked: Optional[Observation] = None  # the last look: what kind of screen a key is pressed on
@@ -159,7 +165,57 @@ class DesktopDriver:
         self.signals.stop()
 
     def carry_on(self) -> None:
+        self._card = None
         self.signals.carry_on()
+
+    def _card_ended(self, answered: bool) -> None:
+        """A card of Oculiz's was answered, or closed with no answer: the window in front then (the one behind the card,
+        when the user typed in the card itself), or for no answer the one at the last look."""
+        if self.closed:
+            return
+        seen, front = self.scope.front_seen, 0
+        try:
+            wins = platform.get().windows() if answered else None
+            for w in [wins.front, *wins.stack] if wins else []:
+                if w and w.get("hwnd") and not self._is_oculiz(w):
+                    front = int(w["hwnd"])
+                    break
+        except Exception:
+            front = 0
+        self._card = {"answered": answered, "at": time.monotonic(), "front": front if answered else seen}
+
+    def _user_left(self) -> bool:
+        """Bug 114: after a card, is the window in front one the user went to? Clicks and keys around a card aren't
+        taken for taking over (signals.py), so the task's window was raised over it. The order says it. The answer came
+        last: it means go on. Another window came to the front after the answer, with a click or key of the user's (or
+        nobody can say): theirs. A card nobody answered: any window that wasn't in front at the look before it. Never
+        Oculiz's own window, the task's, or a new one its app opened."""
+        card = self._card
+        if card is None:
+            return False
+        front = platform.get().windows().front or {}
+        hwnd = int(front.get("hwnd") or 0)
+        if not hwnd or hwnd == card["front"] or hwnd == self.scope.window.get("hwnd") or not (
+                card["front"] or card["answered"]):
+            return False
+        if self._is_oculiz(front):
+            return False
+        pid = int(self.scope.window.get("pid") or 0)
+        if pid and int(front.get("pid") or 0) == pid and hwnd not in self.scope.already_open:
+            return False
+        if not card["answered"] or self.signals.card_event_at > card["at"]:
+            return True
+        return not self.signals.watching and bool(card["front"])  # another one than at the answer, and nobody can say
+
+    def _still_away(self) -> bool:
+        try:
+            return self._user_left()
+        except Exception:
+            return True
+
+    @staticmethod
+    def _is_oculiz(window: dict) -> bool:
+        return bool({apps.canonical(str(window.get(k) or "")) for k in ("process", "app")} & set(apps.OWN))
 
     def confirm_next(self, command: Command) -> None:
         """F238 (UIX-T): the user's yes on Check's card for exactly this command: act()'s confirmed for its first way."""
@@ -329,6 +385,8 @@ class DesktopDriver:
         self._again = None
         if r.ok and press:
             self._pressed = press
+        if r.ok and self._card is not None and not await asyncio.to_thread(self._still_away):
+            self._card = None  # done with them back, or never gone; a step that needs no window in front settles nothing
         self.covered = await asyncio.to_thread(self._cover, command) if r.reason == errors.OFF_WINDOW else None
         return r
 
@@ -983,7 +1041,9 @@ class DesktopDriver:
                 return None
             tried = True
             try:
-                await asyncio.to_thread(P.focus_at, x, y)
+                there = await asyncio.to_thread(P.hold_at, x, y)  # the box itself; never a private field or Oculiz's own
+                if there is not None:
+                    await asyncio.to_thread(P.act_on, there, True)
             except Exception:
                 pass
             await self._sleep(0.1)

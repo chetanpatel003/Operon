@@ -159,6 +159,12 @@ class FakePlatform:
 
         return cover_of(list(self.snap.get("above") or []), self.windows().front, window, point)
 
+    def window_exists(self, window: dict) -> bool | None:
+        return None  # a recording can't tell
+
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        return "unsupported"
+
     def show_window(self, window: dict) -> bool:
         """F2: recorded, never done."""
         self.inputs.append({"kind": "show_window", "hwnd": (window or {}).get("hwnd")})

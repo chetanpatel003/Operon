@@ -47,6 +47,11 @@ class WinSource:
 
         return displays.window_at(px, py)
 
+    def window_exists(self, hwnd: int) -> bool:
+        import ctypes
+
+        return bool(ctypes.windll.user32.IsWindow(hwnd))
+
     def app_windows(self, area, limit: int) -> list[dict]:
         from .. import displays
 
@@ -341,6 +346,17 @@ class WinPlatform:
                             front, now, point)
         except Exception:
             return None
+
+    def window_exists(self, window: dict) -> bool | None:
+        """Bug 118: IsWindow is true for a minimised or hidden one too."""
+        try:
+            hwnd = int(window.get("hwnd") or 0)
+            return self.src.window_exists(hwnd) if hwnd else None
+        except Exception:
+            return None
+
+    def confirm_focused(self, pid: int, cancel: bool = False) -> str:
+        return "unsupported"  # UI Automation has no Enter of its own: the key goes
 
     def show_window(self, window: dict) -> bool:
         """F2 (tab_reuse): bring a window to the front (restored if minimised). A recorded source: False."""

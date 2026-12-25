@@ -331,6 +331,19 @@ class MacPlatform:
         except Exception:
             return None
 
+    def window_exists(self, window: dict) -> bool | None:
+        """Bug 118: its number in the window server's full list, which has minimised and hidden windows and other Spaces'
+        too. An app that keeps a closed window for later leaves it there, just like a hidden one: that is True."""
+        try:
+            infos = self.src.window_infos(on_screen_only=False)
+            hwnd, pid = int(window.get("hwnd") or 0), int(window.get("pid") or 0)
+            if not infos or not hwnd:
+                return None
+            return any(int(w.get("kCGWindowNumber") or 0) == hwnd
+                       and (not pid or int(w.get("kCGWindowOwnerPID") or 0) == pid) for w in infos)
+        except Exception:
+            return None
+
     def floating_at(self, window: dict, point) -> bool | None:
         """Bug 34. The window server gives every window's level and place, but not whether it is see-through or empty
         at a point (the Dock's covers the whole display): its app is asked what it has there. None when one can't say

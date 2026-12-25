@@ -262,6 +262,9 @@ def bring_forward(P, scope, there, point=None) -> bool:
     """The task's window brought to the front; `there()` says whether that worked. A window that floats above every app
     can't be put behind: one try for each, then no more waiting on it (the driver says what is in the way)."""
     try:
+        left = getattr(scope, "user_left", None)
+        if callable(left) and left():
+            return False  # bug 114: the user went to that window after a card; it stays where they put it
         cover = P.covering(scope.window, point) if hasattr(P, "covering") else None
         key = (cover["hwnd"], point is not None) if cover and cover["floating"] else None
         if key is None or getattr(scope, "stuck_under", None) != key:
