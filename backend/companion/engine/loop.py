@@ -31,7 +31,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import asked_send, clip, open_doc, orders, refind, surface as surface_mod
+from . import alike, asked_send, clip, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
 from . import modes, quick as quick_mod, right_box, routines as routines_mod, tasks as tasks_mod
 from . import unplaced as unplaced_mod
@@ -1044,6 +1044,10 @@ class Engine:
         self._pasted = False  # something was pasted since the last send: a send card says so (asked_send.Message.pasted)
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
+        self._names: dict = {}  # the people and chats seen in each app, for a name that was heard wrong (alike)
+        self._looked_up = ""  # the last words typed: a search box clicked by its point isn't known to be one
+        self._not_found: set = set()  # the names whose search showed nobody by them, told once each
+        self._confirmed_names: set = set()  # names near the one that was said, that the user said they mean
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
                                                           None))
         self._last_press: Optional[tuple] = None  # the click that went through last, with nothing done since (bug 40)
@@ -2148,6 +2152,7 @@ class Engine:
             if self._recipe is not None:
                 self.trace.event("recipe", place=self._place, steps=len(self._recipe.get("steps") or []))
         self._people |= asked_send.people(obs, self.goal)
+        self._look_for_name(obs)
         for line in self._ledger.review(obs):
             self._answers.append(line)
             self.trace.event("verify", outcome="failed", **self._ledger.counts())
@@ -2168,6 +2173,28 @@ class Engine:
         if blank.get("why") == "not_front":
             self._in_the_way(self.looks)
         return obs
+
+    def _look_for_name(self, obs: Observation) -> None:
+        """The search for a person shows nobody by that name: the planner is told who is near it, and to ask."""
+        now = alike.names_on(obs)
+        seen = self._names.setdefault(obs.where or "", [])
+        seen += [n for n in now if n not in seen]
+        for said in alike.sought(self.request):
+            if not alike.is_for(self._looked_up, said) or said in self._not_found or alike.shown(said, now):
+                continue
+            self._not_found.add(said)
+            near = alike.like(said, seen)
+            self._answers.append(alike.nobody(said, near))
+            self.trace.event("name_not_found", near=len(near))  # how many, never a name
+
+    def _only_sounds_like(self, cmd: Command, ctl: Optional[Control]) -> str:
+        """What to tell the planner when it picks someone whose name only sounds like the one the user said."""
+        name = alike.name_of(ctl) if ctl is not None and cmd.kind == CommandKind.CLICK else \
+            alike.name_in(cmd.text or "") if cmd.kind == CommandKind.CLICK_AT else ""  # a row seen in the picture only
+        if not name or name in self._confirmed_names or asked_send.named_in(self.request, name, ""):
+            return ""
+        said = next((s for s in alike.sought(self.request) if alike.like(s, [name])), "")
+        return alike.not_sure(said, name) if said else ""
 
     def _window_and_app(self) -> tuple:
         """The task's window and its app's name, as the driver has them ({}, "" when it doesn't say)."""
@@ -2558,6 +2585,10 @@ class Engine:
         ctl = await self._target(cmd)
         if ctl is not None and ctl.ref != cmd.ref:
             cmd = dataclasses.replace(cmd, ref=ctl.ref)  # found again: every check and the press use its number now
+        if self.mode != Mode.DRY_RUN and (unsure := self._only_sounds_like(cmd, ctl)):
+            self.trace.event("line", ok=False, reason="name_only_alike")
+            self._answers.append(unsure)
+            raise _Replan()
         if closes_every_tab(cmd, ctl, self._obs, self._window(), self.goal):
             # live, 23 Dec round 4: "close the pdf" closed the PDF's tab, then pressed the window's Close and every
             # other tab in that Edge window went too. Never close more than was asked.
@@ -3653,6 +3684,8 @@ class Engine:
             self._wrote = asked_send.Wrote(cmd.text, ctl) if verdict.rule == "fast:composed" else None
         elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":
             self._wrote = None
+        if cmd.kind == CommandKind.TYPE and res.ok:
+            self._looked_up = cmd.text or ""
         self._trail.append(learned_mod.step_of(cmd, ctl))
         self._stale = True
         if self._limit():
@@ -3980,6 +4013,8 @@ class Engine:
         if answer is None:
             raise _Finish(self._result(ASKED, "OK, I've stopped."))
         self._ran_as_asked()
+        seen = {n for names in self._names.values() for n in names}
+        self._confirmed_names |= set(alike.meant(seen, cmd.text or "", answer))
         self._answers.append(f"THE USER ANSWERED: {answer[:200]}")
         raise _Replan()
 
