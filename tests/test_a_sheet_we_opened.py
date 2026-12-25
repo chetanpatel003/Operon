@@ -73,14 +73,51 @@ async def test_the_sheet_our_click_opened_can_be_used(world, press):
         await d.close()
 
 
-async def test_what_fills_in_later_in_our_sheet_is_ours_too(world):
-    w, d = world
+async def ours_a_minute_later(w, d):
+    now = [1000.0]
+    d.signals._clock = lambda: now[0]
     w.opens = sheet(w)
+    await click(d, "Next")
+    await d.observe()
+    now[0] += 60
+
+
+@pytest.mark.parametrize("kind", ["listitem", "image", "text"])
+async def test_a_row_that_shows_late_in_our_sheet_is_ours_too(world, kind):
+    w, d = world
     try:
-        await click(d, "Next")
-        await d.observe()
-        w.show(sheet(w, item(w, "image", "Screen 1", 90, 0, dialog="sheet")))
+        await ours_a_minute_later(w, d)
+        w.show(sheet(w, item(w, kind, "Screen 1", 90, 0, dialog="sheet")))
+        assert (await click(d, "Screen 1")).ok
         assert (await click(d, "Share now")).ok
+    finally:
+        await d.close()
+
+
+async def test_a_button_of_ours_that_becomes_enabled_late_is_still_ours(world):
+    w, d = world
+    try:
+        await ours_a_minute_later(w, d)
+        w.show([dict(c, enabled=False) if c["name"] == "Share now" else c for c in sheet(w)])
+        assert (await click(d, "Share now")).reason == errors.CONTROL_DISABLED
+        w.show(sheet(w))
+        assert (await click(d, "Share now")).ok
+    finally:
+        await d.close()
+
+
+@pytest.mark.parametrize("name", ["Erase", "Cancel"])  # a button ours hasn't, and a second one of a name ours has
+@pytest.mark.parametrize("press", [click, click_at])
+async def test_a_second_sheet_over_ours_later_is_the_users(world, press, name):
+    w, d = world
+    try:
+        await ours_a_minute_later(w, d)
+        w.show(sheet(w, item(w, "text", "Erase this disk?", 0, 30, dialog="sheet"),
+                     item(w, "button", name, 180, 30, dialog="sheet")))
+        await d.observe()
+        await d.observe()  # still the user's on the next looks
+        r = await press(d, "Share now")
+        assert not r.ok and r.reason == errors.SENSITIVE_REGION and d.whose == "dialog"
     finally:
         await d.close()
 
