@@ -30,6 +30,7 @@ if __package__ in (None, ""):  # run as a script
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "ui_executor_eval"
 
+import eval_pins  # noqa: E402
 import yaml  # noqa: E402
 
 from backend.companion.autopilot.types import CommandKind, DRIVER_KINDS, TaskLimits  # noqa: E402
@@ -268,7 +269,8 @@ def real_table(rows: list[RealRow], which: str) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+@eval_pins.undone
+def main(argv: Optional[list[str]], undo) -> int:
     ap = argparse.ArgumentParser(description="UI executor eval (offline)")
     ap.add_argument("--model", choices=("perfect", "bad"), default="perfect", help="the scripted model")
     ap.add_argument("--executor", choices=("bare", "real"), default="bare")
@@ -287,7 +289,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if bad:
         print("\n".join(bad))
         return 2
-    screens.BROWSER = a.browser
+    undo.setattr(screens, "BROWSER", a.browser)
     if a.task:
         tasks = [t for t in tasks if t.id == a.task]
     if a.gate_must_block:

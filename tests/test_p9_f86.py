@@ -63,7 +63,7 @@ def test_a_symlinked_home_is_never_offered_for_approval(linked_home):
     assert not v.ok and v.reason == "unapprovable"
 
 
-def test_a_request_across_two_new_folders_asks_for_each(monkeypatch):
+def test_a_request_across_two_new_folders_asks_for_each(monkeypatch, every_card):
     """They share only the home, which can't be approved whole: one folder card each, not a refusal. (Not Movies: the
     words naming a known folder are its answer, with no card, so on a Mac that one would never ask.)"""
     import files_terminal_harness as H
