@@ -77,6 +77,7 @@ _SAME_ALL_OVER = {"button", "checkbox", "radio", "link", "menuitem", "listitem",
 # it. (A row, a cell, a tab, a link around a card, a combo box and a page being written can hold others.)
 _HOLDS_NOTHING = {"button", "splitbutton", "checkbox", "radio", "menuitem", "slider", "edit"}
 PAGE_TALL = 200  # a text box this tall is a page (ax.PAGE_MIN_H, uia.PAGE_MIN_H), with links and buttons in it
+PEEK_S = 0.5  # the second reading before a press: it has the ring's time
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -274,6 +275,13 @@ class DesktopDriver:
         while len(self._raws) > LOOKS_KEPT:
             self._raws.pop(next(iter(self._raws)))
         return self._looked
+
+    async def peek(self) -> tuple:
+        """The controls of the task's window now, for comparing only (engine/watch.py): no numbers, no picture, and
+        nothing this driver knows is changed. Empty when it can't be read."""
+        w = dict(self.scope.window)
+        raw = await asyncio.to_thread(platform.get().snapshot, w, w.get("rect"), PEEK_S)
+        return tuple(ctl.to_control(c, 0) for c in raw or ())
 
     def _note_dialogs(self, raw: list) -> None:
         """Bug 160: whose the sheets and dialogs on this look are. New ones soon after a step of ours are its result,

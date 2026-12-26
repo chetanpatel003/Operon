@@ -73,6 +73,7 @@ class ClickRecord:
         self._screen = platform.get()  # the one the click goes to, whatever is asked for later (bug 164)
         self._over, self._lock = threading.Event(), threading.Lock()
         self._pressed: Optional[float] = None
+        self.landed: Optional[str] = None  # whose window took the press; None: not known (watch.py)
         self._seen: list = []  # (when, titles by window) each time it differs from the one before
         self._thread: Optional[threading.Thread] = None
 
@@ -89,7 +90,9 @@ class ClickRecord:
             self._over.set()  # no click was sent
             return
         try:
-            self._event("sent", **codes(got, self._window))
+            told = codes(got, self._window)
+            self.landed = told["down"]
+            self._event("sent", **told)
         except Exception:
             log.exception("a click's record couldn't be written")
         self._pressed = float(got.get("at") or time.monotonic())
