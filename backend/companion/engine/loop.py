@@ -111,6 +111,7 @@ class _Press:
     peeked: bool = False
     target: Optional[tuple] = None  # where the control was
     commits: bool = False           # it sends, submits, orders or pays
+    submits: bool = False           # an Enter that does, or that starts a search: not one that may be only a new line
     note: str = ""
 
 
@@ -2109,7 +2110,9 @@ class Engine:
         if enter and self._new_line(cmd):
             return  # only a new line in a text: nothing to wait for
         if enter:
-            self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key, peeked=mark is not None)
+            sends = bool(self.safety.commit_of(cmd, ctl, self._obs, self.request))
+            self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key, peeked=mark is not None,
+                                 commits=sends, submits=sends or asked_send.searches(cmd, self._typed))
             return
         shows = (ctl.role or "").lower() not in _PUTS_CURSOR if ctl is not None else self._obs.image is not None
         self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key,
@@ -2192,9 +2195,10 @@ class Engine:
     async def _judge_first(self, k: CommandKind) -> None:
         """Before the next command of the same reply, or its done: what did the click before it do? At the first sign of
         a reaction the next one starts (the driver finds its target again); with none, the rest of the reply isn't run.
-        Not after an Enter: lines typed one after another show nothing here."""
+        An Enter only when it submits something (the safety check's word on it): lines typed one after another in a
+        document show nothing here."""
         press = self._press
-        if press is None or press.note or not press.shows or press.key[0] == CommandKind.KEY.value \
+        if press is None or press.note or not press.shows or (press.key[0] == CommandKind.KEY.value and not press.submits) \
                 or k in READ_ONLY_KINDS or not (k in DRIVER_KINDS or k == CommandKind.DONE):
             return
         t0, reads, seen, obs = time.monotonic(), 0, None, press.mark.look

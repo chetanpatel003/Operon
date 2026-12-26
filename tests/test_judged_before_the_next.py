@@ -10,7 +10,8 @@ import pytest
 from backend.companion.autopilot.fake_driver import FakeControl
 from backend.companion.autopilot.types import ActResult, CommandKind
 from backend.companion.engine import click_record, watch
-from tests.test_act_and_check import ELSEWHERE, SILENT, Page, click, run, shell  # noqa: F401
+from tests.test_act_and_check import (ELSEWHERE, SILENT, UNKNOWN, Page, Search, click, run,  # noqa: F401
+                                      shell)
 
 
 class Form(Page):
@@ -93,3 +94,22 @@ def test_a_sign_is_only_what_came_after_the_press_and_wasnt_going_on():
     assert not r.signed
     r._pressed, r._seen = None, [(1.0, {7: "a"})]
     assert not r.signed
+
+
+@pytest.mark.parametrize("shows_s", [0.5, None])
+async def test_an_enter_that_searches_is_judged_before_the_next_command(shows_s):
+    """The safety check already tells it from a new line in a document, which waits for nothing (above)."""
+    page, done = Search(shows_s, lands=None), []
+    real = page.act
+
+    async def act(command):
+        if command.kind == CommandKind.SCROLL or command.kind == CommandKind.CLICK:
+            done.append(time.monotonic())
+        return await real(command)
+    page.act = act
+    _, p, _ = await run(page, 'type @2 "blue shoes"\nkey "Enter"\nclick @1\n', 'done "x"\n', goal="search blue shoes")
+    if shows_s is None:
+        assert not done and UNKNOWN in p.requests[1].history
+    else:
+        assert not done or done[0] - page.pressed_at >= shows_s
+        assert "Press Enter [done]" in p.requests[1].history
