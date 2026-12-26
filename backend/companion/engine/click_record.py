@@ -89,7 +89,8 @@ class ClickRecord:
             self._thread.start()
         return self
 
-    def sent(self) -> None:
+    def sent(self, waited: bool = False) -> None:
+        """`waited`: the target was ringed for a moment before the press (Engine._waits), kept to compare the two."""
         got = self._take()
         if not got:
             self._over.set()  # no click was sent
@@ -97,7 +98,7 @@ class ClickRecord:
         try:
             told = codes(got, self._window)
             self.landed = landed(told)
-            self._event("sent", **told)
+            self._event("sent", **told, waited=bool(waited))
         except Exception:
             log.exception("a click's record couldn't be written")
         self._pressed = float(got.get("at") or time.monotonic())

@@ -1097,6 +1097,7 @@ class Engine:
         self._unread = ""  # this reply's last command that couldn't be, and why (for the planner)
         self._covered: Optional[tuple] = None  # (the window in the way, the first look whose planner was told of it)
         self._unseen = False  # an action since the last look whose effect nothing confirmed
+        self._ringed = False  # a ring nothing waited for is up: gone before the next look
         self._marked_at: Optional[float] = None  # when the second reading before a press had ended
         self._press: Optional[_Press] = None  # the last action, a press whose effect is still to be seen (watch.py)
         self._unseen_presses: dict[tuple, int] = {}  # presses nothing was seen from, by control
@@ -2431,7 +2432,30 @@ class Engine:
             self._record = click_record.ClickRecord(window, self.trace.event).start()
         return self._record
 
+    def _cant_take_back(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, confirmed: bool, lost: str) -> bool:
+        """This step sends, submits, orders, pays, deletes or ends something, or had a card."""
+        return bool(confirmed or verdict.action == CONFIRM or lost
+                    or self.safety.commit_of(cmd, ctl, self._obs, self.request))
+
+    def _waits(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, confirmed: bool, lost: str) -> bool:
+        """Is the target shown for a moment before the action (time to stop it)? Chetan, 27 Dec 2026: not before a
+        harmless click. The judgement is the one already made for the step; when it can't tell, it waits: a check
+        wanted to ask (no_card:<rule>), the target has no name, or an earlier action's effect isn't known yet, so the
+        screen may still be changing."""
+        if cmd.kind not in CLICKS or self._unseen or self._cant_take_back(cmd, ctl, verdict, confirmed, lost):
+            return True
+        if verdict.rule.startswith("no_card:") and verdict.rule != "no_card:not_a_commit":
+            return True
+        return not ((ctl.name if ctl is not None else cmd.text) or "").strip()
+
+    def _ring_gone(self) -> None:
+        off = getattr(self.host, "unring", None)
+        if self._ringed and callable(off):
+            off()
+        self._ringed = False
+
     async def _read_screen(self) -> Observation:
+        self._ring_gone()
         want = getattr(self.driver, "want_screenshot", None)
         if callable(want):
             try:
@@ -3707,6 +3731,8 @@ class Engine:
             raise _Replan()
         if not modes.acts(self.mode):
             return ctl
+        if self._stale:
+            self._ring_gone()
         obs = await self.driver.observe() if self._stale else self._obs
         now = obs.control(cmd.ref)
         seen = self._planned if self._planned is not None and self._planned.control(cmd.ref) is ctl else self._obs
@@ -3902,7 +3928,7 @@ class Engine:
             self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
-        target = target_of(cmd, ctl, what)
+        target, waited = target_of(cmd, ctl, what), False
         if cmd.kind == CommandKind.SCROLL:
             # The user, 19 Dec: "when it uses the mouse, the Oculiz pointer should be there" and "scrolling should be
             # instant". A scroll shows the pointer where it lands (the driver's own point) and runs at once: no ring and
@@ -3916,9 +3942,14 @@ class Engine:
             if target is not None and callable(point):
                 point(target)
         else:
-            show = getattr(self.host, "show", None)
+            show, ring = getattr(self.host, "show", None), getattr(self.host, "ring", None)
             if target is not None and callable(show):
-                await show(target)  # E2: ring the target for a moment, then act
+                waited = not callable(ring) or self._waits(cmd, ctl, verdict, confirmed, lost)
+                if waited:
+                    await show(target)  # E2: ring the target for a moment, then act
+                else:
+                    ring(target)
+                    self._ringed = True
                 if self.stopped():
                     raise _Finish(self._result(STOPPED, "Stopped."))
         key = self._attempt_key(cmd, ctl)
@@ -3970,8 +4001,7 @@ class Engine:
             record = self._record_click(cmd)
             weighs = hasattr(self.driver, "weighty")  # it can't be taken back: never pressed into a window behind
             if weighs:
-                self.driver.weighty = bool(confirmed or verdict.action == CONFIRM or lost
-                                           or self.safety.commit_of(cmd, ctl, self._obs, self.request))
+                self.driver.weighty = self._cant_take_back(cmd, ctl, verdict, confirmed, lost)
             self._marked_at = None
             second = asyncio.ensure_future(self._second_mark()) if record is not None else None
             mark = await self._before_enter() if self._is_enter(cmd) and modes.acts(self.mode) \
@@ -3988,7 +4018,7 @@ class Engine:
                     mark = self._made_before(second)
                     second.cancel()
             if record is not None:
-                record.sent()
+                record.sent(waited)
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0

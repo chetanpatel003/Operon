@@ -86,10 +86,49 @@ async def test_typing_keeps_the_ring_it_had():
     assert order[:2] == ["wait", "press"]
 
 
-@pytest.mark.parametrize("changed,first_two", [(None, ["wait", "press"]), (True, ["ring", "press"])])
-async def test_a_second_press_in_a_reply_waits_only_when_the_first_ones_effect_isnt_known(changed, first_two):
-    order, _ = await run([button("Plans"), button("Details")], ["click @1\nclick @2\n", 'done "x"\n'], changed=changed)
-    assert order[:2] == ["ring", "press"] and order[2:4] == first_two
+async def test_a_second_press_in_a_reply_goes_at_once_after_one_that_showed():
+    order, _ = await run([button("Plans"), button("Details")], ["click @1\nclick @2\n", 'done "x"\n'])
+    assert order == ["ring", "press"] * 2
+
+
+async def test_after_a_press_nobody_saw_the_effect_of_the_screen_is_read_first():
+    """The engine's own check (watch.py), not the wait: the reply's next press isn't made on a page that may be going."""
+    order, host = await run([button("Plans"), button("Details")], ["click @1\nclick @2\n", 'done "x"\n'], changed=None)
+    assert order == ["ring", "press"] and host.order[host.order.index("press") + 1:].count("look") > 1
+
+
+async def test_after_typing_nobody_saw_land_a_harmless_click_waits():
+    order, _ = await run([button("Search", "textbox"), button("Plans")], ['type @1 "plans"\nclick @2\n', 'done "x"\n'],
+                         goal='type "plans" and open the plans', changed=None)
+    assert order == ["wait", "press"] * 2
+
+
+@pytest.mark.parametrize("rule,waits", [("no_card:not_a_commit", False), ("fast:navigation", False), ("risk_low", False),
+                                        ("no_card:risk", True), ("no_card:check_failed", True)])
+async def test_a_step_a_check_wanted_to_ask_about_waits(monkeypatch, rule, waits):
+    from backend.companion.engine import safety
+
+    async def assess(self, *a, **k):
+        return safety.Verdict(safety.ALLOW, rule)
+    monkeypatch.setattr(safety.Safety, "assess", assess)
+    order, _ = await run([button("Plans")], ["click @1\n", 'done "x"\n'])
+    assert order[:2] == ["wait" if waits else "ring", "press"]
+
+
+@pytest.mark.parametrize("name,goal,waited", [("Plans", "open the plans", False), ("Send", "send the message", True)])
+async def test_the_click_record_says_whether_it_waited(monkeypatch, name, goal, waited):
+    from backend.companion.engine import click_record
+
+    events: list = []
+    monkeypatch.setattr(click_record, "codes", lambda got, window: {"task": True})
+    monkeypatch.setattr(click_record, "landed", lambda told: "task")
+    monkeypatch.setattr(click_record.ClickRecord, "start", lambda self: self)
+    monkeypatch.setattr(click_record.ClickRecord, "_take", lambda self: {"posted": True})
+    init = click_record.ClickRecord.__init__
+    monkeypatch.setattr(click_record.ClickRecord, "__init__",
+                        lambda self, window, event: init(self, window, lambda e, **f: events.append((e, f))))
+    await run([button(name)], ["click @1\n", 'done "x"\n'], goal=goal)
+    assert events[:1] == [("sent", {"task": True, "waited": waited})]
 
 
 async def test_the_ring_is_gone_before_the_next_look():

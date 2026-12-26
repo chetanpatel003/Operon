@@ -770,7 +770,7 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   (`GET /api/companion/engine/doctor`). Read-only, with no model call.
 - **Spoken (E1):** every engine line goes through `loop._say` (caption, voice settings, mute).
 - **Show before doing (E2):** the driving overlay's `show` ring. The plan card rings each target in turn, and an
-  acting mode rings the target for 0.6 s before each action. Targets come from this look's control (by @ref), or
+  acting mode rings the target before each action: 0.6 s first, except a harmless click (Chetan, 27 Dec 2026: `Engine._waits`), which is ringed and goes at once. Targets come from this look's control (by @ref), or
   click_at's point.
 - **Routines (E3, `routines.py`):** the model writes `routine save|run "name"`. A rerun replans on the fresh screen
   through all the checks. Routines live in `<data dir>/engine-routines/`; no typed values or secrets are kept.
