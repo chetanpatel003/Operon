@@ -935,12 +935,27 @@ class DesktopDriver:
             self.at_point = ""
         return done(bool(did), changed=None, reason="" if did else errors.OFF_WINDOW)
 
+    async def _press_at(self, P, x: float, y: float) -> bool:
+        """The plain click. The shell looks which app is in front right before it: another one's, and nothing is pressed.
+        Then the task's window comes forward and the press is sent, once; a window that won't come is clicked where it
+        shows, as it always was. Any other no may have pressed: never sent again."""
+        from ...platform.base import NotAttempted
+
+        pid = int(self.scope.window.get("pid") or 0)
+        try:
+            return bool(await asyncio.to_thread(P.input, "click", x=x, y=y, pid=pid))
+        except NotAttempted:
+            if self._halted():
+                return False
+            there = await asyncio.to_thread(escalate.bring_forward, P, self.scope, lambda: self._front_is_this_app(pid))
+            return bool(await asyncio.to_thread(P.input, "click", x=x, y=y, **({"pid": pid} if there else {})))
+
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
         async def send() -> ActResult:
             self.signals.expect(x, y)
             try:
-                ok = await asyncio.to_thread(platform.get().input, "click", x=x, y=y)
+                ok = await self._press_at(platform.get(), x, y)
             except Exception:
                 ok = False
             finally:
@@ -978,7 +993,7 @@ class DesktopDriver:
                     if there != (x, y):
                         self.signals.click_at(px, py)
                     if how is None:
-                        ok = await asyncio.to_thread(P.input, "click", x=px, y=py)
+                        ok = await self._press_at(P, px, py)
                     else:
                         ok = await asyncio.to_thread(P.input, "pointer", what="click", x=px, y=py, button=how.button,
                                                      count=how.count, mods=list(how.mods),

@@ -148,6 +148,12 @@ fn shell_dispatch(op: &str, req: &serde_json::Value) -> bool {
             let (Some(x), Some(y)) = (x, y) else { return false };
             #[cfg(any(windows, target_os = "macos"))]
             {
+                // with "pid": only while that app is in front; else nothing is pressed, and the reply says so
+                let pid = req.get("pid").and_then(|v| v.as_i64()).unwrap_or(0);
+                if pid > 0 && companion::front_pid() != pid {
+                    shell_socket::set_click_receipt(shell_socket::not_posted());
+                    return false;
+                }
                 companion::click_at(x.round() as i32, y.round() as i32);
                 true
             }
