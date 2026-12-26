@@ -153,11 +153,22 @@ async def test_with_no_answer_a_no_on_the_card_presses_nothing():
 
 
 async def test_with_no_answer_enter_in_a_box_we_typed_in_is_judged_by_the_box():
-    """Bug 86's check: a search never asks, a chat's box shows what goes, whatever the kind's check says."""
-    for box, card in (("Search the shop", []), ("Type a message", ['Send "blue mug"?'])):
+    """Bug 86's check: a search never asks, a chat's box shows what goes, whatever the kind's check says. A message's
+    card says when it can't see who gets it (bug 180)."""
+    for box, card in (("Search the shop", []), ("Type a message", ['Send "blue mug"? I can\'t see who it goes to.'])):
         s = Screen("s", [B("textbox", box, state=FOCUSED)], title="Orbix", where="Orbix")
         cards, _c, _r = await run("look into the lamp", ['type @1 "blue mug"\nkey "Enter"\n', END], Quick(None), [s])
         assert cards == card
+
+
+async def test_a_box_not_known_to_be_a_messages_gets_a_card_that_speaks_of_nobody():
+    class NoAnswer(Quick):
+        async def ask(self, question, text, image_b64=None):
+            return None if question == quick.COMMITS else await super().ask(question, text, image_b64)
+
+    s = Screen("s", [B("textbox", "Your words", state=FOCUSED)], title="Orbix", where="Orbix")
+    cards, _c, _r = await run("look into the lamp", ['type @1 "blue mug"\nkey "Enter"\n', END], NoAnswer(None), [s])
+    assert cards == ['Send "blue mug"?']
 
 
 # -- who is asked, and when it isn't ---------------------------------------------------------------------------------

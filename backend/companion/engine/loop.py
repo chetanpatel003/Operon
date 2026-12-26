@@ -1051,6 +1051,7 @@ class Engine:
         self.trace = trace or EngineTrace(self.task_id)
         self.frames = frames or FrameGate()
         self._seen = None  # the last picture the planner was shown
+        self._in_a_message_box = False  # the last Enter judged was in a box that says it is a message's
         self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
         self._presses: dict = {}  # a button on a page (unplaced.page_key) -> it may send (bug 122)
         self._loss_yes: Optional[losses.Yes] = None  # the yes to a delete or a cancel, for the dialog it opens (bug 68)
@@ -3079,7 +3080,7 @@ class Engine:
             verdict = order  # judged: no other check on this press
         elif verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
-            verdict = Verdict(CONFIRM, OWN_WORDS, asked_send.card(asked_send.Message(self._wrote.text, "")))
+            verdict = Verdict(CONFIRM, OWN_WORDS, asked_send.card(asked_send.Message(self._wrote.text, ""), a_message=self._in_a_message_box))
         elif verdict.action == ALLOW and modes.acts(self.mode) and losses.key_deletes(cmd.key or "", self._obs)[0] \
                 and await self._key_deletes(cmd, use_model):
             verdict = Verdict(CONFIRM, "commit:delete", losses.card(losses.DELETE, cmd.key, app_of(self._obs), sure=False))
@@ -3338,6 +3339,7 @@ class Engine:
         Not known, no answer, any doubt: False, and the card asks."""
         from .. import commits
 
+        self._in_a_message_box = False
         if self.mode == Mode.DRY_RUN:
             return False  # nothing was typed: there is no box to read
         read, named = getattr(self.driver, "typing_in", None), self._wrote.ctl
@@ -3347,6 +3349,7 @@ class Engine:
         name = at["name"] if at is not None else (named.name or "") if named is not None else ""
         page = at["page"] if at is not None else ""
         out = asked_send.reaches(name, page, cmd.key)
+        self._in_a_message_box = out is True  # the card may speak of who gets it
         if out is None and commits.enter_in(name) == commits.UNSURE and use_model:
             return bool(self.safety.checked) and self.safety.checked == commits._shown(name)  # asked for this press
         if out is None and use_model and self.quick is not None:

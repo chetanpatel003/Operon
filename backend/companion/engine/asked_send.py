@@ -340,21 +340,22 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
     return not rivals or all(said(f(msg.to), words) for f in _READINGS)
 
 
-def _unread(msg: Message) -> str:
-    """What the card can't show, in plain words (bug 180): the message box, the person, or both."""
+def _unread(msg: Message, a_message: bool = True) -> str:
+    """What the card can't show, in plain words (bug 180): the message box, the person, or both. `a_message`: False when
+    the box doesn't say it is one: then it may go to nobody, and the card doesn't talk of a person."""
     out = [] if msg.read else ["I can't read the message box" + (": this is what I typed." if msg.text.strip() else ".")]
-    return "".join(" " + x for x in (*out, *([] if msg.to else ["I can't see who it goes to."])))
+    return "".join(" " + x for x in (*out, *([] if msg.to or not a_message else ["I can't see who it goes to."])))
 
 
-def card(msg: Message, on: str = "") -> str:
+def card(msg: Message, on: str = "", a_message: bool = True) -> str:
     text = " ".join(msg.text.split())
     short = text if len(text) <= 120 else text[:117] + "..."
     to = f" to {msg.to}" if msg.to else ""
     if not short:
-        return f"Send what's in the message box{to}{on}?{_unread(msg)}"
+        return f"Send what's in the message box{to}{on}?{_unread(msg, a_message)}"
     if msg.pasted:
-        return f'Send what you pasted with "{short}"{to}{on}?{_unread(msg)}'
-    return f'Send "{short}"{to}{on}?{_unread(msg)}'
+        return f'Send what you pasted with "{short}"{to}{on}?{_unread(msg, a_message)}'
+    return f'Send "{short}"{to}{on}?{_unread(msg, a_message)}'
 
 
 _ROWS = {"listitem", "row", "option", "dataitem", "gridcell", "treeitem"}
