@@ -3888,7 +3888,8 @@ class Engine:
             await self._into_message_box()
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
-        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
+        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) \
+            and not self._new_line(cmd) else ""
         if cmd.kind == CommandKind.KEY and hasattr(self.driver, "key_timing"):
             self.driver.key_timing = None  # bug 12: this key's own parts only (a gate's no never reaches the driver)
         t2 = time.monotonic()
