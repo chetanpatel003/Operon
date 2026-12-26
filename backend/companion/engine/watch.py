@@ -2,8 +2,9 @@
 
     changed    the screen reacted: done. The planner goes on from the look that shows it
     silent     the press arrived and nothing on the screen changed
-    elsewhere  macOS took the press to another window than the task's, and the task's shows nothing: it may have done
-               something there, so it is never called unsent
+    elsewhere  macOS took the press to another window than the task's, and the task's shows nothing clear (another
+               address or title, or a change at the target): it may have done something there, so it is never called
+               unsent. A press that sends, submits, orders or pays is never "changed" then, whatever the page shows
     unknown    nothing changed, and nothing says where the press went (no receipt: an older shell, Windows)
 
 `Mark` is the screen a press was chosen from. A second reading just before the press (the ring's time) shows what moves
@@ -23,6 +24,7 @@ FIRST_S = 1.5      # how long a press has to show a first sign
 QUIET_S = 8.0      # how long a page that has begun to change is given to settle
 SETTLED = 0.9      # settled: the address and title hold, and this much of the page is as at the reading before
 SAME_PRESS = 2     # the same press, with nothing seen from it, is made at most this often
+NEAR = 150         # points around the target: a change there is taken to be the press's own
 MOST = 300         # controls compared
 
 STATES = {SILENT: "pressed, but nothing on the screen changed", ELSEWHERE: "the press landed in another window",
@@ -35,8 +37,8 @@ NOTES = {
     ELSEWHERE: "{what}: THE PRESS LANDED IN ANOTHER WINDOW that was over it, not in the one you are working in, and may "
                "have done something there. Do not count it as done, and do not say nothing happened. Look at what is on "
                "the screen now and go on from that.",
-    UNKNOWN: "{what} WAS PRESSED, BUT I CAN'T TELL IF IT DID ANYTHING: nothing on the screen changed. Do not count it as "
-             "done. If this screen shows its step is done all the same, go on; else do it another way. Never press "
+    UNKNOWN: "{what} WAS PRESSED, BUT I CAN'T TELL IF IT DID ANYTHING: nothing on the screen shows that it did. Do not "
+             "count it as done. If this screen shows its step is done all the same, go on; else do it another way. Never press "
              "again something that sends, orders, books or pays.",
 }
 
@@ -83,6 +85,18 @@ class Mark:
         return bool(picture_changed(was.image, now.image)) if not self.moving else False
 
 
+def clear_change(mark: Mark, now: Observation, target: Optional[tuple]) -> bool:
+    """A change that is surely about this press: another address or title, or one at the target or near it that wasn't
+    going on before. `target`: its box; unknown, only the address and title count."""
+    if moved_on(mark.look, now):
+        return True
+    if not target:
+        return False
+    x, y, w, h = target
+    places = _differing(_slots(mark.look.controls), _slots(now.controls)) - mark.moving
+    return any(p[0] != "n" and x - NEAR <= p[0] <= x + w + NEAR and y - NEAR <= p[1] <= y + h + NEAR for p in places)
+
+
 def moved_on(was: Observation, now: Observation) -> bool:
     """Another page than before the press, so one that may still be loading; not a change within the page."""
     return (was.title, was.where) != (now.title, now.where)
@@ -96,12 +110,13 @@ def settled(last: Observation, now: Observation) -> bool:
     return len(_differing(a, b)) <= (1 - SETTLED) * max(len(a.keys() | b.keys()), 1)
 
 
-def result(seen: Optional[bool], landed: Optional[str]) -> str:
-    """`seen`: shows_change's answer; `landed`: whose window took the press (click_record.codes "down")."""
+def result(seen: Optional[bool], landed: Optional[str], clear: bool = False, commits: bool = False) -> str:
+    """`seen`: shows_change's answer; `landed`: whose window took the press (click_record.codes "down"); `clear`:
+    clear_change's; `commits`: a press that sends, submits, orders or pays."""
+    if landed in ("other", "oculiz"):
+        return ELSEWHERE if not (seen and clear) else UNKNOWN if commits else CHANGED
     if seen:
         return CHANGED
-    if landed in ("other", "oculiz"):
-        return ELSEWHERE
     if seen is None:
         return CHANGED  # a screen that can't be read says nothing against it: as before
     return SILENT if landed in ("task", "task_app") else UNKNOWN

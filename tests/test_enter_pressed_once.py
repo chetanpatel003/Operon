@@ -17,7 +17,7 @@ class Browser(Page):
     """Counts every Enter the page got, by either way. `says`: what Accessibility answers; `lands`: the page got it."""
 
     def __init__(self, says="ran", lands=True, changes=False, name=BOX, role="AXTextArea"):
-        super().__init__(name, role)
+        super().__init__(name, role, quick=not changes)  # the quick read's address is fixed: not on a page that changes
         self.says, self.lands, self.changes, self.by_ax, self.by_key = says, lands, changes, 0, 0
 
     def confirm_focused(self, pid, cancel=False):

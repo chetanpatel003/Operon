@@ -109,6 +109,8 @@ class _Press:
     landed: Optional[str] = None
     shows: bool = True
     peeked: bool = False
+    target: Optional[tuple] = None  # where the control was
+    commits: bool = False           # it sends, submits, orders or pays
     note: str = ""
 
 
@@ -2100,7 +2102,9 @@ class Engine:
             return
         shows = (ctl.role or "").lower() not in _PUTS_CURSOR if ctl is not None else self._obs.image is not None
         self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key,
-                             self._record.landed if self._record is not None else None, shows)
+                             self._record.landed if self._record is not None else None, shows,
+                             target=ctl.box if ctl is not None else None,
+                             commits=bool(self.safety.commit_of(cmd, ctl, self._obs, self.request)))
 
     @staticmethod
     def _is_enter(cmd: Command) -> bool:
@@ -2164,7 +2168,7 @@ class Engine:
             last, obs, reads = obs, await self._read_screen(), reads + 1
             if watch_mod.settled(last, obs):
                 break
-        got = watch_mod.result(seen, press.landed)
+        got = watch_mod.result(seen, press.landed, watch_mod.clear_change(press.mark, obs, press.target), press.commits)
         if not press.shows and got != watch_mod.ELSEWHERE:
             got = watch_mod.CHANGED
         self.trace.event("check", result=got, reads=reads, waited_ms=int((time.monotonic() - t0) * 1000),

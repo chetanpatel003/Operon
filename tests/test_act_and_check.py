@@ -324,3 +324,34 @@ async def test_lines_typed_one_after_another_are_never_held_back():
     line = 'type @2 "a line"\nkey "Enter"\n'
     await run(page, line, line, line, line, 'done "x"\n', goal="write four lines")
     assert page.presses == 4
+
+
+BOX = (200.0, 200.0, 80.0, 20.0)
+
+
+@pytest.mark.parametrize("now,moving,commits,want", [
+    ({"title": "Plans"}, (), False, watch.CHANGED), ({"where": "https://shop.example/b"}, (), False, watch.CHANGED),
+    ([(230, 240)], (), False, watch.CHANGED), ([(900, 700)], (), False, watch.ELSEWHERE),
+    ([(230, 240)], ((230, 240),), False, watch.ELSEWHERE), ([], (), False, watch.ELSEWHERE),
+    ({"title": "Plans"}, (), True, watch.UNKNOWN), ([], (), True, watch.ELSEWHERE)])
+def test_landed_elsewhere_and_the_page_changed_all_the_same(now, moving, commits, want):
+    """Only a clear change, not one that was going on already, makes it the press's; for a send or an order it never is."""
+    mark = watch.Mark(_look(_c("Buy", 200, 200)), frozenset(moving))
+    seen = _look(_c("Buy", 200, 200), **now) if isinstance(now, dict) else \
+        _look(_c("Buy", 200, 200), *(_c("New", x, y) for x, y in now))
+    for landed in ("other", "oculiz"):
+        assert watch.result(mark.shows_change(seen), landed, watch.clear_change(mark, seen, BOX), commits) == want
+    assert not watch.clear_change(mark, _look(_c("Buy", 200, 200), _c("New", 230, 240)), None)
+
+
+async def test_a_send_that_landed_elsewhere_is_never_done_whatever_the_page_shows():
+    page = Page(0.0, lands="other", name="Send")
+    real = page.act
+
+    async def act(command):  # the task's page goes on by itself
+        r = await real(command)
+        page.pressed_at = time.monotonic()
+        return r
+    page.act = act
+    _, p, _ = await run(page, click(page), 'done "x"\n', goal="send the message")
+    assert UNKNOWN in p.requests[1].history and "[done]" not in p.requests[1].history

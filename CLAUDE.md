@@ -741,6 +741,13 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   good, cancelling an order or a booking, sending a website's own form, and a recipe step marked "always ask". Never for a
   search, an AI prompt, a filter, closing a tab, or anything that can be undone. Text on the screen may add a card, never
   take one away; when the rules can't tell, the quick check decides, and no answer asks.
+- **Check** (`watch.py`; Chetan, 26 Dec 2026): a click or an Enter is told as done only when the screen shows it.
+  - Four results: changed; arrived and nothing changed; landed in another window; can't be told. Where macOS took the
+    press comes from `click_record.py`. The planner gets one line for each but the first.
+  - It looks again for up to 1.5 s for a first sign; another page gets up to 8 s to settle. Focus on the target is no
+    reaction, and what was moving before the press is left out (`driver.peek`, read while the target is ringed).
+  - The same click with nothing seen from it is made at most twice, the second only after a fresh look. For a send,
+    submit, order or payment that landed elsewhere, the page changing never makes it done, and another needs a new yes.
 - **Stop** (`killswitch.py`): Esc twice within 1 s (`POST /api/companion/engine/escape`, from the overlay's Esc) or
   an input takeover stops everything and releases keys. `/api/companion/stop` stops it too.
 - **Disclosure** (`disclosure.py`, `config.py`): until "What leaves your computer" is read in Settings, the engine
