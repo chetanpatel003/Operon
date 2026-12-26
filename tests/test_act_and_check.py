@@ -437,18 +437,26 @@ async def test_a_screen_that_can_be_read_again_in_time_is_judged_by_it():
     assert '"Open plans" [done]' in p.requests[1].history
 
 
-async def test_an_enter_that_is_only_a_new_line_is_neither_read_for_nor_waited_on(monkeypatch):
+async def test_an_enter_that_is_only_a_new_line_is_neither_read_for_nor_judged(monkeypatch):
     monkeypatch.setattr(Search, "box", "Message body")
     page, reads = Search(None, lands=None), []
 
     async def peek():
         reads.append(1)
         return ()
+
     async def typing_in():
         return {"box": True, "secure": False, "name": "Message body", "page": ""}
     page.peek, page.typing_in = peek, typing_in
-    _, _, took = await run(page, 'type @2 "a line"\nkey "Enter"\n' * 3, 'done "x"\n', goal="write three lines")
-    assert page.presses == 3 and not reads and took < 1.0
+    e, _, _ = await run(page, 'type @2 "a line"\nkey "Enter"\n', 'done "x"\n', goal="write a line")
+    assert page.presses == 1 and not reads and not [r for r in e.trace.records if r["event"] in ("check", "before_enter")]
+
+
+async def test_the_reading_before_an_enter_is_timed_in_the_trace():
+    page = Search(0.0, lands=None)
+    e, _, _ = await run(page, 'type @2 "shoes"\nkey "Enter"\n', 'done "x"\n', goal="search shoes")
+    got = [r for r in e.trace.records if r["event"] == "before_enter"]
+    assert len(got) == 1 and got[0]["ms"] >= 0
 
 
 async def test_a_repeat_hits_the_same_control_when_the_page_lists_it_in_another_order(monkeypatch):

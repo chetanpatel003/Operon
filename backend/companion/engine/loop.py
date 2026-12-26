@@ -2130,11 +2130,12 @@ class Engine:
     async def _before_enter(self) -> Optional[watch_mod.Mark]:
         """The window right before an Enter: what was typed since the look is no reaction to the Enter. None when this
         driver can't read it so."""
-        peek = getattr(self.driver, "peek", None)
+        peek, t0 = getattr(self.driver, "peek", None), time.monotonic()
         try:
             got = await peek() if callable(peek) and self._obs is not None else None
         except Exception:
             got = None
+        self.trace.event("before_enter", ms=int((time.monotonic() - t0) * 1000), read=bool(got))
         return watch_mod.Mark(dataclasses.replace(self._obs, controls=tuple(got), image=None)) if got else None
 
     async def _shows(self, press: _Press, obs: Observation) -> Optional[bool]:
@@ -3887,8 +3888,7 @@ class Engine:
             await self._into_message_box()
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
-        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) \
-            and not self._new_line(cmd) else ""
+        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
         if cmd.kind == CommandKind.KEY and hasattr(self.driver, "key_timing"):
             self.driver.key_timing = None  # bug 12: this key's own parts only (a gate's no never reaches the driver)
         t2 = time.monotonic()
