@@ -51,38 +51,79 @@ class Shell:
         return self.comes
 
 
-async def _click(monkeypatch, shell, halted="", **kw):
+async def _click(monkeypatch, shell, halted="", left=False, watching=True, on_top=True, weighty=False):
     from backend.companion.autopilot.desktop.driver import DesktopDriver
 
     d = object.__new__(DesktopDriver)
-    d.scope = type("S", (), {"window": {"pid": 70, "hwnd": 7}})()
+    d.scope, d.weighty = type("S", (), {"window": {"pid": 70, "hwnd": 7}})(), weighty
+    paused = []
+    d.signals = type("G", (), {"watching": watching, "pause": lambda self, why: paused.append(why)})()
     monkeypatch.setattr(d, "_halted", lambda: halted, raising=False)
+    monkeypatch.setattr(d, "_still_away", lambda: left, raising=False)
     monkeypatch.setattr(escalate, "bring_forward", shell.bring)
-    return await d._press_at(shell, 10, 20, **kw)
+    monkeypatch.setattr(escalate, "on_top", lambda *a: on_top)
+    why = await d._press_at(shell, 10, 20)
+    assert bool(paused) == left
+    return why
+
+
+WITH, WITHOUT = {"x": 10, "y": 20, "pid": 70}, {"x": 10, "y": 20}
 
 
 async def test_a_window_in_front_gets_one_press(monkeypatch):
     s = Shell()
-    assert await _click(monkeypatch, s) and s.calls == [{"x": 10, "y": 20, "pid": 70}] and not s.raised
+    assert await _click(monkeypatch, s, weighty=True) == "" and s.calls == [WITH] and not s.raised
 
 
-async def test_a_window_behind_is_raised_and_pressed_once(monkeypatch):
+@pytest.mark.parametrize("weighty", [False, True])
+async def test_a_window_covered_by_one_that_came_by_itself_is_raised_and_pressed_once(monkeypatch, weighty):
     s = Shell(behind=1)
-    assert await _click(monkeypatch, s) and s.raised == 1 and len(s.calls) == 2  # the first was never posted
+    assert await _click(monkeypatch, s, weighty=weighty) == "" and s.raised == 1
+    assert s.calls == [WITH, WITH]  # the first was never posted
 
 
-async def test_a_window_that_wont_come_forward_is_clicked_as_before(monkeypatch):
-    """No new refusal: a click on a window that shows behind another one worked, and still does."""
+@pytest.mark.parametrize("halted,left", [(errors.PAUSED, False), (errors.STOPPED, False), ("", True)])
+async def test_where_the_user_went_nothing_is_raised_or_pressed(monkeypatch, halted, left):
+    s = Shell(behind=1)
+    assert await _click(monkeypatch, s, halted=halted, left=left) == (halted or errors.PAUSED)
+    assert s.raised == 0 and s.calls == [WITH]
+
+
+@pytest.mark.parametrize("watching", [True, False], ids=["it won't come", "can't tell who did it"])
+@pytest.mark.parametrize("on_top,weighty,sent", [(True, False, True), (True, True, False), (False, False, False),
+                                                 (None, False, False)])
+async def test_behind_an_ordinary_click_goes_only_onto_the_tasks_window(monkeypatch, watching, on_top, weighty, sent):
     s = Shell(behind=1, comes=False)
-    assert await _click(monkeypatch, s) and s.calls == [{"x": 10, "y": 20, "pid": 70}, {"x": 10, "y": 20}]
-
-
-async def test_nothing_is_raised_or_pressed_after_stop(monkeypatch):
-    s = Shell(behind=1)
-    assert not await _click(monkeypatch, s, halted=errors.STOPPED) and s.raised == 0 and len(s.calls) == 1
+    why = await _click(monkeypatch, s, watching=watching, on_top=on_top, weighty=weighty)
+    assert (why == "") == sent and s.calls == [WITH] + [WITHOUT] * sent and s.raised == watching
+    assert sent or why == errors.OFF_WINDOW
 
 
 async def test_a_click_that_failed_is_never_sent_again(monkeypatch):
     s = Shell()
     s.input = lambda kind, **a: s.calls.append(a) or False
-    assert not await _click(monkeypatch, s) and len(s.calls) == 1
+    assert await _click(monkeypatch, s) == errors.NOT_SUPPORTED and len(s.calls) == 1
+
+
+@pytest.mark.parametrize("name,goal,weighty", [("Open plans", "open the plans", False),
+                                                      ("Send", "send the message", True),
+                                                      ("Delete account", "delete my account", True)])
+async def test_the_engine_says_which_press_cant_be_taken_back(name, goal, weighty):
+    from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+    from tests.test_engine_t1 import allow
+
+    allow(Mode.DRIVE)
+    d, seen = FakeDriver([Screen("s", [FakeControl("button", name)], title="Shop", where="https://shop.example/")]), []
+    d.weighty, real = False, d.act
+
+    async def act(cmd):
+        seen.append(d.weighty)
+        return await real(cmd)
+    d.act = act
+    await Engine(goal=goal, driver=d, planner=ScriptedPlanner(["click @1\n", 'done "x"\n']), host=RecHost(),
+                 actor=DirectActor(d), mode=Mode.DRIVE).run()
+    assert seen[:1] == [weighty]

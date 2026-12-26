@@ -3725,6 +3725,9 @@ class Engine:
 
         with commits.clearing(self.safety.checked if cmd.kind == CommandKind.KEY else ""):
             record = self._record_click(cmd)
+            if hasattr(self.driver, "weighty"):  # it can't be taken back: never pressed into a window that is behind
+                self.driver.weighty = bool(confirmed or verdict.action == CONFIRM or lost
+                                           or self.safety.commit_of(cmd, ctl, self._obs, self.request))
             res = await self.actor(cmd, ctl, self._obs, confirmed)
             self.acted += 1
             self._driven += 1
