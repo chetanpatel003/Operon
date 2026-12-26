@@ -43,7 +43,7 @@ async def test_a_screen_request_with_accessibility_off_says_so_and_costs_one_tex
 
 async def test_opening_a_site_still_works_with_accessibility_off(world, monkeypatch):
     res, host, w = await _run(world, monkeypatch, "open youtube", ax=False)
-    assert res.outcome == DONE and len(host.opened) == 1 and Model.calls == 0
+    assert res.outcome == DONE and len(host.opened) == 1 and Model.calls == 1  # the planner's, 25 Dec
 
 
 async def test_with_accessibility_on_a_screen_request_is_not_stopped_by_the_permission_line(world, monkeypatch):

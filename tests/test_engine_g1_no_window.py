@@ -35,13 +35,17 @@ def eng(words, planner=None, driver=None, opener=None, mode=None, host=None, **k
                   mode=mode, **kw)
 
 
+def opens_youtube():
+    return ScriptedPlanner(['open url "https://www.youtube.com"\n'])
+
+
 # -- no window -----------------------------------------------------------------------------------------------------------
 
-async def test_open_youtube_with_nothing_in_front_opens_with_no_model_call():
+async def test_open_youtube_with_nothing_in_front_opens_in_one_model_call():  # the planner's since 25 Dec
     o = Opener()
-    plan = ScriptedPlanner([])
+    plan = opens_youtube()
     res = await eng("open youtube", planner=plan, driver=NoWindow(), opener=o).run()
-    assert res.outcome == DONE and res.line == "Opened YouTube." and plan.requests == []
+    assert res.outcome == DONE and res.line == "Opened YouTube." and len(plan.requests) == 1
     assert o.urls == [("https://www.youtube.com", True)]
 
 
@@ -62,7 +66,7 @@ async def test_an_answer_needs_no_window():
 
 async def test_a_fresh_profile_opens_what_the_words_named():
     o = Opener()
-    res = await eng("open youtube", opener=o).run()  # dry run (a fresh profile)
+    res = await eng("open youtube", planner=opens_youtube(), opener=o).run()  # dry run (a fresh profile)
     assert res.mode == Mode.DRY_RUN and res.outcome == DONE and o.urls == [("https://www.youtube.com", True)]
 
 
@@ -138,7 +142,8 @@ async def test_an_open_that_is_the_whole_task_only_brings_it_forward(monkeypatch
     async def forward():
         calls.append("forward")
 
-    res = await eng("open youtube", driver=NoWindow(), rebind=rebind, forward=forward).run()
+    res = await eng("open youtube", planner=opens_youtube(), driver=NoWindow(),
+                    rebind=rebind, forward=forward).run()
     assert res.outcome == DONE and res.line == "Opened YouTube." and calls == ["forward"]
     # a task that goes on after the open still drives the window that opened
     calls.clear()
@@ -165,5 +170,5 @@ async def test_a_browser_the_user_didnt_name_is_not_opened_as_an_app(monkeypatch
     assert not engine_loop.is_browser("Excel")
     # named by the user: opened
     o2 = Opener()
-    await eng("open chrome", driver=NoWindow(), opener=o2).run()
+    await eng("open chrome", planner=ScriptedPlanner(['open app "Chrome"\n']), driver=NoWindow(), opener=o2).run()
     assert o2.apps and o2.apps[0][0].lower().startswith("chrome") or o2.urls

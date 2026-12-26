@@ -12,7 +12,7 @@ from backend.companion.engine import instant, modes
 from backend.companion.engine.instant import Memory, match
 from backend.companion.engine.loop import DONE, PLANNED, REFUSED, Engine
 from backend.companion.engine.modes import Mode
-from backend.companion.engine.planner import ScriptedPlanner
+from backend.companion.engine.planner import PlannerError, ScriptedPlanner
 from tests.engine_fakes import DirectActor, RecHost
 
 
@@ -220,18 +220,14 @@ async def test_no_focused_field_or_nothing_under_the_pointer_goes_to_the_planner
     assert len(plan.requests) == 1
 
 
-async def test_open_app_goes_through_the_actor_and_falls_back_to_the_planner_when_it_cant():
+async def test_open_app_is_the_planners_and_the_rule_only_its_backup():
+    """Chetan, 25 Dec 2026 (tests/test_open_goes_to_the_planner.py has the rest)."""
     acting()
-    d = screen()
-    res, actor, eng = await _run("open Notes", d)
-    assert [c[0].kind for c in actor.calls] == [CommandKind.OPEN_APP] and res.outcome == DONE
-    from backend.companion.autopilot.types import ActResult
-
-    d2 = screen()
-    d2.results = [ActResult(False, reason="not_supported")]
     plan = ScriptedPlanner(['done "ok"\n'])
-    res, actor, _ = await _run("open Notes", d2, planner=plan)
-    assert len(plan.requests) == 1  # this lane couldn't open it: the planner decided
+    _res, actor, _ = await _run("open Notes", screen(), planner=plan)
+    assert plan.requests and actor.calls == []
+    res, actor, _ = await _run("open Notes", screen(), planner=ScriptedPlanner([], fail=PlannerError("busy")))
+    assert [c[0].kind for c in actor.calls] == [CommandKind.OPEN_APP] and res.outcome == DONE
 
 
 async def test_esc_twice_stops_instant_commands():
@@ -256,7 +252,7 @@ def test_the_entry_matches_before_the_planner():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[1] / "backend" / "companion" / "engine" / "entry.py").read_text()
-    assert "inst = instant_mod.match(words)" in src and "instant=inst," in src
+    assert "inst = instant_mod.match(words)" in src and "instant=inst or backup," in src
 
 
 def test_the_exception_is_engine_only():

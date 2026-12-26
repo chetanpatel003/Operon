@@ -14,7 +14,6 @@ before.
     press <key or combination>                  any key autopilot/keys.canonical knows
     click                                       the control under the pointer   click karo
     type <text>                                 into the focused field
-    open <app>                                  open app (the Files launch, through act())    <app> kholo
     again | a little more                       within REPEAT_S of a scroll, a zoom, or the volume or brightness moved:
                                                 the same way again (more: a small step)
     another page                                within REPEAT_S of a page: that way
@@ -27,6 +26,12 @@ Freefall parity (engine/freefall-parity):
                                                 the pointer; Background refuses it as any pointer click)
     scroll left|right [N]                       N sideways scrolls at the pointer's control (Drive only)
     zoom in | zoom out | reset zoom             cmd+= / cmd+- / cmd+0 (ctrl on Windows)
+
+Opening is the planner's (Chetan, 25 Dec 2026, changing the decision of 16 Dec for these two kinds only): "open",
+"start" or "launch" and a name can mean a control on the screen, what was just talked about, an installed app or a
+site, and these rules read only the words ("start screen sharing" in a call opened the Mac's Screen Sharing app). "open <app>" and
+"open <site>" (<x> kholo) are still matched, as a backup (BACKUP): loop._open_anyway runs them only when the planner
+can't be reached, an installed app before the website of the same name.
 
 Not instant (to the planner): words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
 until, that, which, if) or the punctuation , ; : ! ? (a few fixed phrases, "undo that" and "click that", are fine).
@@ -86,6 +91,8 @@ _ZOOM = {"zoom in": "cmd+=", "zoom out": "cmd+-", "reset zoom": "cmd+0", "actual
 _SIZES = frozenset(canonical(k) for k in ("cmd+=", "cmd++", "cmd+-"))  # bigger and smaller: zoom, or a page's text
 _TYPE = re.compile(r"^type\s+(?P<t>.+)$", re.I | re.S)
 _OPEN = re.compile(r"^(?:open|launch|start)\s+(?P<a>.+)$|^(?P<b>.+?)\s+(?:kholo|khol do|chalu karo)$", re.I)
+_OPENED = re.compile(r"^(?:open(?:\s+up)?|launch|go\s+to|take\s+me\s+to)\s+(?:the\s+|my\s+)?(?P<a>.+)$", re.I)
+_ON_THE_WEB = re.compile(r"\b(?:browser|web|website|site|page|account)\b", re.I)
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<k>.+)$", re.I)
 _TIMES = re.compile(r"^(?P<k>.+?)\s+(?:(?P<w>once|twice|thrice)|" + _N.replace("(", "(?P<n>", 1) + r"\s+times?)$", re.I)
 _AGAIN = re.compile(r"^(?:again|once more|one more time|do it again|phir se|fir se|dobara|ek baar aur)$", re.I)
@@ -238,6 +245,10 @@ class Instant:
     unit: str = ""  # scroll | page (for again)
     browser_only: bool = False
     site: str = ""  # E9, play: youtube | spotify
+    app: str = ""  # open_site: the name the words gave, when it may be an app's too ("" for an address or "website")
+
+
+BACKUP = frozenset({"open", "open_site"})  # never before the planner: only when it can't be reached
 
 
 @dataclass(frozen=True)
@@ -431,7 +442,7 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
         return None
     site = _site(s)  # G1: "open youtube", "go to example.com", "youtube kholo": the old fast path's own site table
     if site is not None:
-        return Instant("open_site", (Command(CommandKind.OPEN_URL, url=site[1]),), text=site[0])
+        return Instant("open_site", (Command(CommandKind.OPEN_URL, url=site[1]),), text=site[0], app=site[2])
     if _JOINER.search(low):
         return None
 
@@ -482,12 +493,19 @@ def match(words: str, *, now: Optional[float] = None, memory: Optional[Memory] =
 
 
 def _site(s: str) -> Optional[tuple]:
-    """(name, URL) of a site the words open, by sites.open_command (the old companion's words:open_site table), with
+    """(name, URL, the name as said) of a site the words open, by sites.open_command (the old companion's
+    words:open_site table), with
     the Hinglish "<site> kholo / khol do" read as "open <site>"."""
     from .. import sites
 
     hi = re.match(r"^(?P<t>.+?)\s+(?:kholo|khol do|kholdo|chalu karo)$", s, re.I)
-    return sites.open_command(f"open {hi.group('t')}" if hi else s)
+    words = f"open {hi.group('t')}" if hi else s
+    got = sites.open_command(words)
+    if got is None:
+        return None
+    m = _OPENED.match(words)
+    said = m.group("a").strip() if m else ""
+    return (*got, "" if "." in said or _ON_THE_WEB.search(said) else re.sub(r"\s+app$", "", said, flags=re.I))
 
 
 def bind(inst: Instant, obs: Observation, pointer: Optional[tuple] = None, browser: bool = False) -> Optional[list]:
