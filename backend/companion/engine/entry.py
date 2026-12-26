@@ -792,9 +792,14 @@ class EngineHost:
     def clear_ink(self) -> None:
         self.turn.emit({"type": "driving", "state": "ink_off", "id": ""})
 
+    def ring(self, target: dict) -> None:
+        """Acting modes, before a harmless click (Engine._waits): the ring alone, so the user sees where it goes. The
+        press doesn't wait for it, and the engine takes it down before its next look."""
+        self._ring(target, int(SHOW_S * 1000) + 400)
+
     async def show(self, target: dict) -> None:
         """Acting modes: ring the target for SHOW_S, then the action runs (the ring goes when it's done)."""
-        self._ring(target, int(SHOW_S * 1000) + 400)
+        self.ring(target)
         await asyncio.sleep(SHOW_S)
 
     def preview(self, targets: list) -> None:

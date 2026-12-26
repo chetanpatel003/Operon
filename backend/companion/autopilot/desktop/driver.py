@@ -980,12 +980,21 @@ class DesktopDriver:
             return errors.OFF_WINDOW
         return self._halted() or await press()
 
+    def _users_now(self) -> str:
+        """Asked right before the pointer is taken: did the user stop, or take over? The watch reads the cursor only
+        every POLL_S, and not at all while Oculiz acts, so it is read here once more, against where Oculiz last left it."""
+        self.signals.tick()
+        return self._halted()
+
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
         async def send() -> ActResult:
+            why = self._users_now()
+            if why:
+                return done(False, reason=why)
             self.signals.expect(x, y)
             try:
-                why = await self._press_at(platform.get(), x, y)
+                why = self._halted() or await self._press_at(platform.get(), x, y)
             except Exception:
                 why = errors.NOT_SUPPORTED
             finally:
@@ -1013,6 +1022,8 @@ class DesktopDriver:
                                                                 or not _same_control(held.info, want)):
                 held = None  # its menu is asked for only on the control that was meant, never in text
             there, why, changed, over = None, errors.NOT_SUPPORTED, False, False
+            if self._users_now():
+                return done(False, reason=self._halted())
             # the pointer sets out: what it passes over may change. Set once, also when _press_at raises the window and
             # presses again: a reading from after this moment is never one from before the press
             self.sending_at = time.monotonic()
@@ -1025,7 +1036,11 @@ class DesktopDriver:
                     px, py = there
                     if there != (x, y):
                         self.signals.click_at(px, py)
-                    if how is None:
+                    # the last moment: the checks above took a while, and the shell's call is the whole press (down, up)
+                    halted = self._halted()
+                    if halted:
+                        why = halted
+                    elif how is None:
                         why = await self._press_at(P, px, py)
                     elif await asyncio.to_thread(P.input, "pointer", what="click", x=px, y=py, button=how.button,
                                                  count=how.count, mods=list(how.mods),
