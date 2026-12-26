@@ -192,18 +192,22 @@ async def _pick_model(turn, host) -> tuple[str, str]:
 
     choice = host.state.choice.get(turn.mode, "auto") if getattr(host, "state", None) else "auto"
     work = bool(getattr(turn, "work", False))  # the engine's `make`: a finished thing to write (18 Dec 2026)
-    tool, model = await (brain.for_work if work else brain.resolve)(choice)
-    if tool == "oculiz_ai":
-        from .. import ai_models, model_config
+    tool, model = await brain.resolve(choice)  # the AI the user chose, for work too (27 Dec 2026)
+    return tool, _oculiz_model(model, work) if tool == "oculiz_ai" else model
 
-        if not ai_models.is_model(model):
-            model = "oculiz-ai"  # the server's light text route (kind=files)
-            if work and not ai_models.server_auto():
-                # Oculiz AI's strongest model writes it (the worker puts a model the app asks for first)
-                strong = ai_models.first_available(*model_config.get("work_picks"))
-                if ai_models.available(strong):
-                    model = strong
-    return tool, model
+
+def _oculiz_model(model: str, work: bool) -> str:
+    """The model to ask Oculiz AI for: its strongest for a finished thing, else the server's light text route
+    (kind=files). The worker puts a model the app asks for first."""
+    from .. import ai_models, model_config
+
+    if ai_models.is_model(model):
+        return model
+    if work and not ai_models.server_auto():
+        strong = ai_models.first_available(*model_config.get("work_picks"))
+        if ai_models.available(strong):
+            return strong
+    return "oculiz-ai"
 
 
 async def _ask(turn, system: str, user: str) -> str:
@@ -226,6 +230,8 @@ async def _ask(turn, system: str, user: str) -> str:
                 raise
             turn.emit({"type": "notice", "message": brain.stand_in_line(turn.tool)})  # bug 182
             turn.tool, turn.model = other
+            if turn.tool == "oculiz_ai":
+                turn.model = _oculiz_model(turn.model, bool(getattr(turn, "work", False)))
     turn.tinfo["calls"] = turn.tinfo.get("calls", 0) + 1
     return text
 

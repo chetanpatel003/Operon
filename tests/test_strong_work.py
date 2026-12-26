@@ -1,5 +1,5 @@
-"""The user's direction, 18 Dec 2026: real work (a document, a sheet with pivots, a deck, code) is done by the
-strongest AI there is, the user's own or Oculiz AI's; file chores stay on the quick one. And a request that names a
+"""The user's direction: real work (a document, a sheet with pivots, a deck, code) is done by the AI they chose, on
+Auto by Oculiz AI's strongest model (27 Dec 2026, in place of "the user's own first" of 18 Dec); file chores stay on the quick one. And a request that names a
 new thing and then says "it" is a new task, never the one before it (live: an Excel request joined a weather task)."""
 
 from __future__ import annotations
@@ -33,29 +33,57 @@ async def test_make_hands_the_work_to_files_with_the_strongest_ai_and_files_stay
     assert 'make "the whole task"' in SYSTEM and "strongest AI" in SYSTEM
 
 
-async def test_work_uses_the_users_strongest_own_ai_on_auto_and_keeps_a_chosen_one(monkeypatch):
+async def test_work_is_done_by_the_ai_the_user_chose_and_on_auto_by_oculiz_ai(monkeypatch):
+    from backend import ai_models
+    from backend.companion import files_loop
+
     async def connected():
-        return {"oculiz_ai", "gemini", "claude"}
+        return ["oculiz_ai", "gemini", "claude"]
 
     async def model_for(tool):
-        return {"gemini": "gemini-x", "claude": "claude-x"}.get(tool, "m")
-
-    async def resolve_(choice):
-        return ("chosen", choice)
+        return {"oculiz_ai": "oculiz-ai", "gemini": "gemini-x", "claude": "claude-x"}[tool]
 
     monkeypatch.delenv("OCULIZ_FAKE_BRAIN", raising=False)
     monkeypatch.setattr(brain.registry, "connected_tools", connected)
     monkeypatch.setattr(brain, "_model_for", model_for)
-    monkeypatch.setattr(brain, "resolve", resolve_)
-    first = next(t for t in brain.BEST_ORDER if t in ("gemini", "claude"))
-    assert (await brain.for_work("auto"))[0] == first
-    assert await brain.for_work("gemini") == ("chosen", "gemini")  # the user's own choice wins
+    monkeypatch.setattr(ai_models, "server_auto", lambda: False)
+    monkeypatch.setattr(ai_models, "available", lambda m: True)
+    monkeypatch.setattr(ai_models, "first_available", lambda *keys: keys[0])
+    turn = SimpleNamespace(mode="companion", work=True)
 
-    async def only_oculiz():
-        return {"oculiz_ai"}
+    async def picked(choice):
+        return await files_loop._pick_model(turn, SimpleNamespace(state=SimpleNamespace(choice={"companion": choice})))
 
-    monkeypatch.setattr(brain.registry, "connected_tools", only_oculiz)
-    assert await brain.for_work("auto") == ("chosen", "auto")  # Oculiz AI; loop.decide asks it for work_picks
+    tool, model = await picked("auto")
+    assert tool == "oculiz_ai" and model != "oculiz-ai"  # its strongest, not the quick one
+    assert await picked("claude") == ("claude", "claude-x")
+
+
+async def test_oculiz_ai_stands_in_for_work_with_its_strongest_model(monkeypatch):
+    from backend import ai_models
+    from backend.companion import files_loop
+
+    asked = []
+
+    async def stream(tool, model, *a, **k):
+        asked.append((tool, model))
+        if tool == "claude":
+            raise brain.ModelTimeout("slow")
+        yield "done"
+
+    async def stand_in(tool):
+        return "oculiz_ai", "oculiz-ai"
+
+    monkeypatch.setattr(brain, "stream", stream)
+    monkeypatch.setattr(brain, "stand_in", stand_in)
+    monkeypatch.setattr(ai_models, "server_auto", lambda: False)
+    monkeypatch.setattr(ai_models, "available", lambda m: True)
+    monkeypatch.setattr(ai_models, "first_available", lambda *keys: keys[0])
+    for work, quick in ((True, False), (False, True)):
+        turn = SimpleNamespace(tool="claude", model="claude-x", work=work, meter=None, tinfo={}, emit=lambda ev: None,
+                               cancel=SimpleNamespace(is_set=lambda: False))
+        assert await files_loop._ask(turn, "s", "u") == "done"
+        assert asked[-1][0] == "oculiz_ai" and (asked[-1][1] == "oculiz-ai") is quick
 
 
 def test_a_request_that_names_its_own_thing_before_it_is_new():
@@ -75,7 +103,6 @@ async def test_the_files_lane_asks_oculiz_ai_for_its_strongest_model_only_for_wo
         return ("oculiz_ai", "")
 
     monkeypatch.setattr(brain, "resolve", resolve_)
-    monkeypatch.setattr(brain, "for_work", resolve_)
     host = SimpleNamespace(state=SimpleNamespace(choice={}))
     chores = SimpleNamespace(mode="companion", work=False)
     work = SimpleNamespace(mode="companion", work=True)
