@@ -70,6 +70,14 @@ def plan() -> str:
     return _profile().get("plan") or ("guest" if not has_token() else "free")
 
 
+PAID_PLANS = frozenset({"pro", "max"})  # the server's rule (requirePro in worker/src/index.js)
+
+
+def is_paid(which: str | None = None) -> bool:
+    """A paid plan, this account's or the one given. The app's one check (bug 184): never compare a plan by hand."""
+    return (plan() if which is None else which) in PAID_PLANS
+
+
 _guest_lock: asyncio.Lock | None = None
 _guest_failed_at = 0.0
 _guest_error = ""  # why the last guest pass couldn't be had (shown to the user)
@@ -148,7 +156,7 @@ async def status(force: bool = False) -> dict:
         out["offline"] = True
     out["guest"] = out.get("plan") == "guest"
     out["signed_in"] = not out["guest"]
-    out["pro"] = out.get("plan") == "pro"
+    out["pro"] = is_paid(out.get("plan") or "")
     out["ai_ready"] = True
     _status_cache = (time.time(), out)
     return out

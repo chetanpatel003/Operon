@@ -48,7 +48,7 @@ class ProRequired(ComposioError):
 def _is_pro() -> bool:
     from .. import oculiz_account
 
-    return oculiz_account.plan() == "pro"
+    return oculiz_account.is_paid()
 
 
 # ---------------------------------------------------------------------------- setup
