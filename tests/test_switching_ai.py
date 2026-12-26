@@ -154,12 +154,21 @@ async def test_files_stands_in_too(ais, calls):
     assert len([e for e in said if e.get("type") == "notice" and brain.label("gemini") in e["message"]]) == 1
 
 
-async def test_the_stronger_planner_is_stood_in_for_too(ais, calls):
-    """On auto, a miss takes the strongest of the user's own AIs. It gives nothing: Oculiz AI goes on, and stays."""
-    calls.broken["claude"] = brain.ModelTimeout("slow")
+async def test_auto_is_oculiz_ai_for_the_stronger_planner_too(ais, calls, monkeypatch):
+    """Bug 186: after a miss, auto took the strongest of the user's own AIs, which they hadn't chosen."""
+    from backend import ai_models
+
+    monkeypatch.setitem(ai_models._status, "kinds", ["engine_hard"])
     plan, host = BrainPlanner(), RecHost()
     plan.escalate()
     res = await Engine(goal="tell me the title", driver=mail_driver(), planner=plan, host=host).run()
-    assert res.outcome == DONE and calls.seen == ["claude", "oculiz_ai"] and brain.current_choice() == "auto"
-    said = [x for x in host.said if brain.label("claude") in x]
-    assert len(said) == 1 and "go back" not in said[0]  # they never picked it: nothing to go back from
+    assert res.outcome == DONE and calls.seen == ["oculiz_ai"] and not any("didn't answer" in x for x in host.said)
+
+
+async def test_a_picked_ai_is_kept_for_it_and_stood_in_for(ais, calls):
+    brain.set_choice("claude")
+    calls.broken["claude"] = brain.ModelTimeout("slow")
+    plan = BrainPlanner()
+    plan.escalate()
+    res = await Engine(goal="tell me the title", driver=mail_driver(), planner=plan, host=RecHost()).run()
+    assert res.outcome == DONE and calls.seen == ["claude", "oculiz_ai"] and brain.current_choice() == "claude"

@@ -118,7 +118,7 @@ def test_the_reader_tells_the_whole_lines_from_the_cut_one():
 @pytest.fixture
 def stream(monkeypatch):
     """stream(pieces, error=None, **meter): what brain.stream yields, raises and reports."""
-    async def for_screen(strong=False):
+    async def for_screen():
         return "oculiz_ai", ""
     monkeypatch.setattr(brain, "for_screen", for_screen)
 

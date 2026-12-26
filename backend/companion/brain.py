@@ -327,21 +327,12 @@ def set_choice(choice: str) -> str:
     return choice
 
 
-async def for_screen(strong: bool = False) -> tuple[str, str]:
-    """(tool, model) for a request that sends the screen, honouring the saved choice. `strong` (item 3, the engine
-    after repeated misses) on Auto: the strongest of the user's own AIs, else Oculiz AI (whose engine_hard route is
-    the stronger chain). A model the user chose is always kept."""
+async def for_screen() -> tuple[str, str]:
+    """(tool, model) for a request that sends the screen: the AI the user chose, for every step of it. Auto is Oculiz AI,
+    also for the stronger planner after a miss (its engine_hard route): until bug 186 that step took the strongest of the
+    user's own AIs, which they hadn't chosen."""
     choice = current_choice()
-    if strong and choice in ("", "auto") and os.environ.get("OCULIZ_FAKE_BRAIN") != "1":
-        connected = await registry.connected_tools()
-        for tool in BEST_ORDER:
-            if tool in connected and tool not in LOCAL_ONLY:
-                model = await _model_for(tool)
-                if model:
-                    return tool, model
-    if choice in ("", "auto"):
-        return await pick()
-    return await resolve_screen(choice)
+    return await (pick() if choice in ("", "auto") else resolve_screen(choice))
 
 
 async def stand_in(tool: str) -> tuple[str, str] | None:

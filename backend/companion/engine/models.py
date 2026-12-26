@@ -67,7 +67,7 @@ class BrainPlanner:
         t0 = time.monotonic()
         self.ended = ""
         try:
-            tool, model = self.instead or await brain.for_screen(strong=self.strong)  # the user's choice, else Auto (or stronger)
+            tool, model = self.instead or await brain.for_screen()  # the user's choice
         except brain.NoModel as e:
             raise PlannerError(str(e)) from e
         self.tool = tool
