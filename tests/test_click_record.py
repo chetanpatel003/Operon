@@ -21,11 +21,14 @@ from tests.test_engine_t1 import allow
 
 WINDOW = {"pid": 70, "hwnd": 7, "title": "Asha's private notes"}
 RAW = {"route": "click", "own": 99, "down": [70, 7], "up": [70, 7], "keys_before": False, "keys_after": False,
-       "front_before": 70, "front_after": 70, "through": True, "own_click_ms": 2300}
+       "front_before": 70, "front_after": 70, "through": True, "own_click_ms": 2300, "hush_ms": 84,
+       "through_before": False, "hushed_already": True}
 
 
 @pytest.mark.parametrize("change,want", [
     ({}, {"down": "task", "up": "task", "keys_before": "task_app", "through": True, "own_click_ms": 2300}),
+    ({}, {"hush_ms": 84, "through_before": False, "hushed_already": True}),
+    ({"hush_ms": None, "through_before": None}, {"hush_ms": None, "through_before": None}),
     ({"down": [70, 8]}, {"down": "task_app", "up": "task"}),
     ({"down": [99, 5], "keys_before": True}, {"down": "oculiz", "keys_before": "oculiz", "keys_after": "task_app"}),
     ({"up": [12, 3], "front_after": 12}, {"up": "other", "keys_after": "other"}),
@@ -35,7 +38,8 @@ RAW = {"route": "click", "own": 99, "down": [70, 7], "up": [70, 7], "keys_before
 def test_codes_say_whose_window_never_which(change, want):
     got = click_record.codes({**RAW, **change}, WINDOW)
     assert {k: got[k] for k in want} == want
-    assert set(got) == {"route", "down", "up", "keys_before", "keys_after", "through", "own_click_ms"}
+    assert set(got) == {"route", "down", "up", "keys_before", "keys_after", "through", "own_click_ms", "hush_ms",
+                        "through_before", "hushed_already"}
 
 
 class Screen(NoPlatform):

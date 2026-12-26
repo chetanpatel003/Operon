@@ -647,12 +647,23 @@ fn overlay_hushed() -> bool {
 }
 
 /// Before an injected click: the overlay turns click-through (the cursor tracker sees it within a tick or two).
-fn hush_overlay() {
+fn hush_overlay() -> Hush {
+    let hush = Hush { at: Instant::now(), through: OVERLAYS_CLICKABLE.load(Ordering::Relaxed) == 0, already: overlay_hushed() };
     if let Ok(mut g) = HUSH_UNTIL.lock() {
         *g = Some(Instant::now() + Duration::from_millis(700));
     }
     std::thread::sleep(Duration::from_millis(50));
+    hush
 }
+
+/// How the overlay stood when it was asked to let clicks through, for the click's receipt: nothing here is waited for.
+struct Hush {
+    at: Instant,
+    through: bool, // none of the overlays was set to catch clicks (what the cursor tracker last asked of them)
+    already: bool, // still hushed from the pointer op before (the move there)
+}
+/// Overlays the cursor tracker has set to catch clicks.
+static OVERLAYS_CLICKABLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // ---------------------------------------------------------------------------- what became of a click
 // A second tap, where macOS has already chosen the window each event goes to. It only listens (it can't change or hold
@@ -750,13 +761,15 @@ fn own_windows_now() -> Option<(bool, bool)> {
 
 /// Taken just before a press; `finish` puts what became of it in the shell's reply. Numbers only.
 struct Receipt {
+    hush: Hush,
+    hush_ms: u64, // from the hush to the press: the receipt's own question is part of it, and gives the overlay time
     own: Option<(bool, bool)>,
     front: i64,
     own_click_ms: Option<u64>,
 }
 
 impl Receipt {
-    fn begin() -> Self {
+    fn begin(hush: Hush) -> Self {
         let own = own_windows_now();
         let mut own_click_ms = None;
         if let Ok(mut r) = ROUTED.lock() {
@@ -764,7 +777,12 @@ impl Receipt {
             r.up = None;
             own_click_ms = r.own_click.map(|t| t.elapsed().as_millis() as u64);
         }
-        Receipt { own, front: front_pid(), own_click_ms }
+        Receipt { hush, hush_ms: 0, own, front: front_pid(), own_click_ms }
+    }
+
+    /// Right before the button goes down.
+    fn pressing(&mut self) {
+        self.hush_ms = self.hush.at.elapsed().as_millis() as u64;
     }
 
     fn finish(self, route: &str) {
@@ -789,17 +807,20 @@ impl Receipt {
             "front_before": self.front,
             "front_after": front_pid(),
             "own_click_ms": self.own_click_ms,
+            "hush_ms": self.hush_ms,
+            "through_before": self.hush.through,
+            "hushed_already": self.hush.already,
         }));
     }
 }
 
 pub fn click_at(x: i32, y: i32) {
-    hush_overlay();
-    let receipt = Receipt::begin();
+    let mut receipt = Receipt::begin(hush_overlay());
     let p = CGPoint { x: x as f64, y: y as f64 };
     unsafe {
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), 5, p, 0)); // move there first
         std::thread::sleep(Duration::from_millis(20));
+        receipt.pressing();
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), kCGEventLeftMouseDown, p, 0));
         std::thread::sleep(Duration::from_millis(30));
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), kCGEventLeftMouseUp, p, 0));
@@ -840,7 +861,7 @@ fn post_mouse(t: u32, p: CGPoint, button: u32, clicks: i64, flags: u64) {
 /// checked the request's pid is the app in front. Modifiers ride on each event's flags, so nothing stays held.
 pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
     use crate::shell_socket::{Button, PointerInput};
-    hush_overlay();
+    let hush = hush_overlay();
     match input {
         PointerInput::Click { x, y, button, count, mods } => {
             let p = CGPoint { x: *x as f64, y: *y as f64 };
@@ -850,9 +871,10 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
                 Button::Middle => (kCGEventOtherMouseDown, kCGEventOtherMouseUp, 2),
             };
             let flags = mod_flags(mods);
-            let receipt = Receipt::begin();
+            let mut receipt = Receipt::begin(hush);
             post_mouse(kCGEventMouseMoved, p, 0, 0, 0);
             std::thread::sleep(Duration::from_millis(20));
+            receipt.pressing();
             for i in 1..=(*count as i64) {
                 post_mouse(down, p, b, i, flags);
                 std::thread::sleep(Duration::from_millis(30));
@@ -1488,6 +1510,11 @@ fn set_clickable(app: &AppHandle, index: usize, on: bool, state: &mut HashMap<us
         return;
     }
     state.insert(index, on);
+    if on {
+        OVERLAYS_CLICKABLE.fetch_add(1, Ordering::Relaxed);
+    } else {
+        OVERLAYS_CLICKABLE.fetch_sub(1, Ordering::Relaxed);
+    }
     if on {
         // Clicking an overlay makes Oculiz the active app; remember who was,
         // so the page can hand focus straight back after the click.

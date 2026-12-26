@@ -204,6 +204,12 @@ class FakePlatform:
     def to_overlay(self, ev: dict) -> dict:
         return ev
 
+    def click_receipt(self) -> dict | None:
+        return None
+
+    def windows_of(self, pid: int) -> dict | None:
+        return None
+
     def input(self, kind: str, **args) -> bool:
         if self.accept_input is None and kind != "clipboard":
             raise NoShell("fake: no shell")

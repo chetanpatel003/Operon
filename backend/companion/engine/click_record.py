@@ -5,7 +5,10 @@ or a place on the screen. It changes nothing Oculiz does; it is there to show wh
 sent      where macOS took the press down and up (`task`: the task's window; `task_app`: another window of its app, a
           menu say; `oculiz`; `other`), who had the keyboard before and after, whether Oculiz's overlay was letting
           clicks through, which of the shell's two ways it went, and how long since the user last clicked on Oculiz.
-          null: not known. From the shell (src-tauri/src/companion_mac.rs, `receipt`).
+          `hush_ms`: from asking the overlay to let clicks through to the press. This record's own question is part of
+          it (up to 60 ms), so a click that used to be lost may land while this is on: with `through_before` false (the
+          overlay was set to catch clicks when asked) that is a sign of the overlay, not a repair. `hushed_already`: it
+          was still asked to from the pointer's move there. null: not known. From the shell (src-tauri/src/companion_mac.rs, `receipt`).
 reaction  when the window's title or the app's set of windows first changed after the press, which of the two, and when
           they went quiet. `before`: they were changing before the press already. From the window list alone, on a
           thread of its own: it doesn't share the Accessibility reader the click needs. A change inside a page that
@@ -53,11 +56,12 @@ def codes(receipt: dict, window: dict) -> dict:
         return "oculiz" if mine else "task_app" if pid and front == pid else "other"
 
     flag = lambda k: receipt[k] if isinstance(receipt.get(k), bool) else None  # noqa: E731
-    ago = receipt.get("own_click_ms")
+    ms = lambda k: int(receipt[k]) if type(receipt.get(k)) in (int, float) else None  # noqa: E731
     return {"route": "pointer" if receipt.get("route") == "pointer" else "click",
             "down": _whose(receipt.get("down"), own, pid, hwnd), "up": _whose(receipt.get("up"), own, pid, hwnd),
             "keys_before": keys("before"), "keys_after": keys("after"), "through": flag("through"),
-            "own_click_ms": int(ago) if isinstance(ago, (int, float)) else None}
+            "own_click_ms": ms("own_click_ms"), "hush_ms": ms("hush_ms"),
+            "through_before": flag("through_before"), "hushed_already": flag("hushed_already")}
 
 
 class ClickRecord:
