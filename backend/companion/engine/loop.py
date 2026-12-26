@@ -1145,6 +1145,7 @@ class Engine:
         self._told_only_opened = False  # a done after only opening something was questioned once
         self._read_acts = 0  # actions that change nothing (wait_for, scroll, hover)
         self._scrolled = 0  # scrolls that worked
+        self._did_since: list = []  # the kinds of action that worked since the last look
         self._on_web = False  # a web page has been looked at in this task
         self._text_acts = 0  # actions that put text in (type, key)
         self._told_no_text = False  # a done claiming writing with no text put in was questioned once
@@ -2183,6 +2184,9 @@ class Engine:
             await self._pause(watch_mod.POLL_S)
             obs, reads = await self._read_screen(), reads + 1
             seen = await self._shows(press, obs)
+        if not seen and self._still_loading(press, obs):
+            obs, more = await self._until_loaded(press, obs, t0)
+            seen, reads = await self._shows(press, obs), reads + more
         while seen and watch_mod.moved_on(before, obs) and time.monotonic() - t0 < watch_mod.QUIET_S \
                 and not self._limit():
             await self._pause(watch_mod.POLL_S)
@@ -2191,6 +2195,21 @@ class Engine:
                 break
         self._judge(press, obs, seen, reads, t0)
         return obs
+
+    def _still_loading(self, press: _Press, obs: Observation) -> bool:
+        """The page had things on it before the press and has nothing now: it is on its way, not a page to plan from.
+        Not a window that is only covered: waiting doesn't uncover it."""
+        return not obs.controls and obs.image is None and bool(press.mark.look.controls) \
+            and press.landed not in ("other", "oculiz") \
+            and (getattr(self.driver, "blank", None) or {}).get("why") != "not_front"
+
+    async def _until_loaded(self, press: _Press, obs: Observation, t0: float) -> tuple[Observation, int]:
+        """Looked at again until something is on it, or QUIET_S after the watch began. (the look, how many more)"""
+        reads = 0
+        while self._still_loading(press, obs) and time.monotonic() - t0 < watch_mod.QUIET_S and not self._limit():
+            await self._pause(watch_mod.POLL_S)
+            obs, reads = await self._read_screen(), reads + 1
+        return obs, reads
 
     async def _judge_first(self, k: CommandKind) -> None:
         """Before the next command of the same reply, or its done: what did the click before it do? At the first sign of
@@ -2223,6 +2242,9 @@ class Engine:
         if not seen and not astray and callable(peek):  # the quick reading has no picture: a whole look before a no
             obs = await self._read_screen()
             seen, reads = press.mark.shows_change(obs, self._picture_changed), reads + 1
+        if not seen and self._still_loading(press, obs):
+            obs, more = await self._until_loaded(press, obs, t0)
+            seen, reads = press.mark.shows_change(obs, self._picture_changed), reads + more
         if self._judge(press, obs, seen, reads, t0) != watch_mod.CHANGED:
             self._stale = True
             raise _Replan()
@@ -2421,6 +2443,10 @@ class Engine:
         t0 = time.monotonic()
         last = self._obs
         obs = await self._watch(await self._read_screen())
+        did, self._did_since = self._did_since, []
+        if did and did[-1:] * len(did) == did and did[-1] == CommandKind.SCROLL and self._planned is not None \
+                and watch_mod.Mark(self._planned).shows_change(obs, self._picture_changed) is False:
+            self._answers.append(watch_mod.SAME_AFTER_SCROLL)
         self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
         self._planned = obs
@@ -4086,6 +4112,7 @@ class Engine:
                 down()
                 self._escalated, self._misses = False, 0
                 self.trace.event("calm")
+        self._did_since.append(cmd.kind)
         if cmd.kind == CommandKind.SCROLL:
             self._scrolled += 1
         self._unseen = self._unseen or res.changed is not True

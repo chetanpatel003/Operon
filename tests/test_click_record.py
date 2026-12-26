@@ -33,7 +33,7 @@ RAW = {"route": "click", "own": 99, "down": [70, 7], "up": [70, 7], "keys_before
     ({"down": [99, 5], "keys_before": True}, {"down": "oculiz", "keys_before": "oculiz", "keys_after": "task_app"}),
     ({"up": [12, 3], "front_after": 12}, {"up": "other", "keys_after": "other"}),
     ({"down": None, "up": [0, 0], "keys_before": None, "through": None, "own_click_ms": None},
-     {"down": None, "up": None, "keys_before": None, "through": None, "own_click_ms": None}),
+     {"down": None, "up": "nobody", "keys_before": None, "through": None, "own_click_ms": None}),
 ])
 def test_codes_say_whose_window_never_which(change, want):
     got = click_record.codes({**RAW, **change}, WINDOW)

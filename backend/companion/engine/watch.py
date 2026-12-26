@@ -117,6 +117,10 @@ def settled(last: Observation, now: Observation) -> bool:
     return len(_differing(a, b)) <= (1 - SETTLED) * max(len(a.keys() | b.keys()), 1)
 
 
+SAME_AFTER_SCROLL = ("THE SCROLL SHOWS NOTHING NEW: everything listed is where it was. The page may be at its end, or what "
+                     "moved isn't listed. Don't scroll the same way again; go on another way, or say what you can't see.")
+
+
 def result(seen: Optional[bool], landed: Optional[str], clear: bool = False, commits: bool = False) -> str:
     """`seen`: shows_change's answer; `landed`: whose window took the press (click_record.codes "down"); `clear`:
     clear_change's; `commits`: a press that sends, submits, orders or pays."""
