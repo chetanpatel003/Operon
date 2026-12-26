@@ -7,7 +7,8 @@
 //! `{"ok": false, "error": "token"}` and closes. Then requests:
 //!
 //!   {"id": 1, "op": "ping"}                 -> {"id": 1, "ok": true}
-//!   {"id": 2, "op": "click", "x": .., "y": ..} -> {"id": 2, "ok": true}
+//!   {"id": 2, "op": "click", "x": .., "y": ..} -> {"id": 2, "ok": true}, on macOS with "click": what became of it
+//!       (window numbers, process ids and yes or no only: companion_mac.rs `receipt`)
 //!   {"id": 3, "op": "watch"}                -> {"id": 3, "ok": true}, then events
 //!   {"id": 4, "op": "key", "key": "space"}  -> one key: space, return or tab only (phase 5)
 //!   {"id": 5, "op": "type", "text": ".."}   -> types text into the focused field (at most TYPE_MAX chars)
@@ -74,6 +75,19 @@ pub fn click_event(x: i32, y: i32, button: u8, ctrl: bool, shift: bool, alt: boo
 
 pub fn focus_event(pid: i64) -> Value {
     json!({ "event": "focus_changed", "pid": pid })
+}
+
+thread_local! {
+    /// What became of the click this connection's thread just sent, for its reply.
+    static CLICK_RECEIPT: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_click_receipt(v: Value) {
+    CLICK_RECEIPT.with(|c| *c.borrow_mut() = Some(v));
+}
+
+fn take_click_receipt() -> Option<Value> {
+    CLICK_RECEIPT.with(|c| c.borrow_mut().take())
 }
 
 /// Constant-time comparison (the token).
@@ -324,8 +338,12 @@ pub fn serve<R: BufRead, W: Write>(mut reader: R, mut writer: W, token: &str, di
                 let _ = write_line(&mut writer, &json!({ "id": id, "ok": false, "error": "bad request" }));
             }
             other => {
+                let _ = take_click_receipt();
                 let ok = dispatch(other, &req);
-                let reply = if ok { json!({ "id": id, "ok": true }) } else { json!({ "id": id, "ok": false }) };
+                let mut reply = json!({ "id": id, "ok": ok });
+                if let Some(r) = take_click_receipt() {
+                    reply["click"] = r;
+                }
                 if !write_line(&mut writer, &reply) {
                     return;
                 }
@@ -556,6 +574,22 @@ pub fn listen(name: String, token: String, dispatch: Dispatch) -> std::io::Resul
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_clicks_receipt_is_in_its_own_reply_only() {
+        fn act(op: &str, _req: &Value) -> bool {
+            if op == "click" {
+                set_click_receipt(json!({ "route": "click", "down": [70, 7] }));
+            }
+            true
+        }
+        let input = "{\"token\":\"t\"}\n{\"id\":1,\"op\":\"click\"}\n{\"id\":2,\"op\":\"key\"}\n";
+        let mut out = Vec::new();
+        serve(BufReader::new(Cursor::new(input)), &mut out, "t", act);
+        let lines: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines[1], json!({ "id": 1, "ok": true, "click": { "route": "click", "down": [70, 7] } }));
+        assert_eq!(lines[2], json!({ "id": 2, "ok": true }));
+    }
 
     #[test]
     fn pointer_input_allowlist() {

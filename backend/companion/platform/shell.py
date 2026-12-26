@@ -28,6 +28,7 @@ import re
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -166,6 +167,17 @@ class ShellClient:
         self.token = token if token is not None else security.token()
         self._ids = 0
         self._lock = threading.Lock()
+        self._receipt: dict | None = None
+
+    def click_receipt(self) -> dict | None:
+        """What the shell says became of the last click (engine/click_record.py), once; `at`: when it was over."""
+        got, self._receipt = self._receipt, None
+        return got
+
+    def _clicked(self, reply: dict) -> bool:
+        got = reply.get("click")
+        self._receipt = dict(got, at=time.monotonic()) if isinstance(got, dict) else None
+        return bool(reply.get("ok"))
 
     def _open(self) -> _Conn:
         """Connected and past the hello; NoShell if the shell isn't there or refused us."""
@@ -214,7 +226,7 @@ class ShellClient:
         from .base import KEYS, NotAttempted
 
         if kind == "click":
-            return bool(self.request("click", x=float(args["x"]), y=float(args["y"])).get("ok"))
+            return self._clicked(self.request("click", x=float(args["x"]), y=float(args["y"])))
         if kind == "key":
             key = str(args.get("key") or "")
             if key not in KEYS:
@@ -246,7 +258,8 @@ class ShellClient:
                 if (dx == 0 and dy == 0) or abs(dx) > POINTER_SCROLL_MAX or abs(dy) > POINTER_SCROLL_MAX:
                     raise NotAttempted("pointer scroll amount")
                 req.update(dx=dx, dy=dy)
-            return bool(self.request("pointer", **req).get("ok"))
+            reply = self.request("pointer", **req)
+            return self._clicked(reply) if what == "click" else bool(reply.get("ok"))
         if kind == "browser":
             # PR B (uix/own-browser): the browser driver's key, scroll or back, into the browser in front only (the
             # shell checks the pid and refuses while a secure field is active)

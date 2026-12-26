@@ -625,6 +625,15 @@ class MacPlatform:
     def to_overlay(self, ev: dict) -> dict:
         return ev
 
+    def click_receipt(self) -> dict | None:
+        return self.shell.click_receipt() if self.shell is not None else None
+
+    def windows_of(self, pid: int) -> dict | None:
+        """The window list alone, no Accessibility."""
+        infos = self.src.window_infos()
+        return {int(w.get("kCGWindowNumber") or 0): str(w.get("kCGWindowName") or "") for w in infos
+                if int(w.get("kCGWindowOwnerPID") or 0) == pid} if infos else None
+
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
             return bool(self.src.set_clipboard(str(args.get("text") or "")))

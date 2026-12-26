@@ -654,8 +654,148 @@ fn hush_overlay() {
     std::thread::sleep(Duration::from_millis(50));
 }
 
+// ---------------------------------------------------------------------------- what became of a click
+// A second tap, where macOS has already chosen the window each event goes to. It only listens (it can't change or hold
+// back anything), only to mouse buttons, and keeps only the numbers below, in memory.
+const kCGAnnotatedSessionEventTap: u32 = 2;
+const kCGEventTargetUnixProcessID: u32 = 40;
+const kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent: u32 = 92;
+const RECEIPT_WAIT: Duration = Duration::from_millis(60);
+
+#[derive(Clone, Copy, Default)]
+struct Routed {
+    down: Option<(i64, i64)>, // (process id, window number)
+    up: Option<(i64, i64)>,
+    own_click: Option<Instant>, // the user's last click on one of Oculiz's own windows
+}
+static ROUTED: Mutex<Routed> = Mutex::new(Routed { down: None, up: None, own_click: None });
+static RECEIPT_TAP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+extern "C" fn receipt_callback(_proxy: *mut c_void, etype: u32, event: CGEventRef, _user: *mut c_void) -> CGEventRef {
+    if etype == kCGEventTapDisabledByTimeout || etype == kCGEventTapDisabledByUserInput {
+        let tap = RECEIPT_TAP.load(Ordering::Relaxed);
+        if !tap.is_null() {
+            unsafe { CGEventTapEnable(tap, true) };
+        }
+        return event;
+    }
+    let (ours, pid, win) = unsafe {
+        (
+            CGEventGetIntegerValueField(event, kCGEventSourceUserData) == OCULIZ_INJECTED,
+            CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID),
+            CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent),
+        )
+    };
+    let down = matches!(etype, kCGEventLeftMouseDown | kCGEventRightMouseDown | kCGEventOtherMouseDown);
+    if let Ok(mut r) = ROUTED.lock() {
+        match (ours, down) {
+            (true, true) => r.down = Some((pid, win)),
+            (true, false) => r.up = Some((pid, win)),
+            (false, true) if pid == std::process::id() as i64 => r.own_click = Some(Instant::now()),
+            _ => {}
+        }
+    }
+    event
+}
+
+/// Waits for the main tap (so Accessibility is granted and nothing here can raise a permission prompt), then listens.
+fn run_receipt_tap() {
+    let _ = std::thread::Builder::new().name("oculiz-click-receipt".into()).spawn(|| unsafe {
+        while TAP.load(Ordering::Relaxed).is_null() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        let mask: u64 = (1 << kCGEventLeftMouseDown)
+            | (1 << kCGEventLeftMouseUp)
+            | (1 << kCGEventRightMouseDown)
+            | (1 << kCGEventRightMouseUp)
+            | (1 << kCGEventOtherMouseDown)
+            | (1 << kCGEventOtherMouseUp);
+        let tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, 1, 1, mask, receipt_callback, std::ptr::null_mut());
+        if tap.is_null() {
+            log_line("companion: no click receipts (the tap could not be made)");
+            return;
+        }
+        RECEIPT_TAP.store(tap, Ordering::Relaxed);
+        let src = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), src, kCFRunLoopCommonModes);
+        CGEventTapEnable(tap, true);
+        CFRunLoopRun();
+    });
+}
+
+/// (one of Oculiz's own windows has the keyboard, every overlay lets clicks through), asked on the main thread; None
+/// when it doesn't answer in time. A panel can have the keyboard while another app is still the one in front.
+fn own_windows_now() -> Option<(bool, bool)> {
+    let app = APP.get()?.clone();
+    let (tx, rx) = mpsc::channel();
+    let asked = app.clone();
+    app.run_on_main_thread(move || {
+        let is = |w: &tauri::WebviewWindow, what: &[u8]| -> bool {
+            let Ok(ptr) = w.ns_window() else { return false };
+            unsafe {
+                let f: extern "C" fn(*mut c_void, *mut c_void) -> i8 = std::mem::transmute(objc_msgSend as *const ());
+                f(ptr as *mut c_void, sel_registerName(what.as_ptr() as *const c_char)) != 0
+            }
+        };
+        let keys = asked.webview_windows().values().any(|w| is(w, b"isKeyWindow\0"));
+        let through = displays()
+            .into_iter()
+            .filter_map(|d| asked.get_webview_window(&label(d.index)))
+            .all(|w| is(&w, b"ignoresMouseEvents\0"));
+        let _ = tx.send((keys, through));
+    })
+    .ok()?;
+    rx.recv_timeout(RECEIPT_WAIT).ok()
+}
+
+/// Taken just before a press; `finish` puts what became of it in the shell's reply. Numbers only.
+struct Receipt {
+    own: Option<(bool, bool)>,
+    front: i64,
+    own_click_ms: Option<u64>,
+}
+
+impl Receipt {
+    fn begin() -> Self {
+        let own = own_windows_now();
+        let mut own_click_ms = None;
+        if let Ok(mut r) = ROUTED.lock() {
+            r.down = None;
+            r.up = None;
+            own_click_ms = r.own_click.map(|t| t.elapsed().as_millis() as u64);
+        }
+        Receipt { own, front: front_pid(), own_click_ms }
+    }
+
+    fn finish(self, route: &str) {
+        let end = Instant::now() + RECEIPT_WAIT;
+        let mut got = Routed::default();
+        while !RECEIPT_TAP.load(Ordering::Relaxed).is_null() {
+            got = ROUTED.lock().map(|r| *r).unwrap_or_default();
+            if (got.down.is_some() && got.up.is_some()) || Instant::now() >= end {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        let after = own_windows_now();
+        crate::shell_socket::set_click_receipt(json!({
+            "route": route,
+            "own": std::process::id(),
+            "down": got.down.map(|(p, w)| [p, w]),
+            "up": got.up.map(|(p, w)| [p, w]),
+            "keys_before": self.own.map(|o| o.0),
+            "through": self.own.map(|o| o.1),
+            "keys_after": after.map(|o| o.0),
+            "front_before": self.front,
+            "front_after": front_pid(),
+            "own_click_ms": self.own_click_ms,
+        }));
+    }
+}
+
 pub fn click_at(x: i32, y: i32) {
     hush_overlay();
+    let receipt = Receipt::begin();
     let p = CGPoint { x: x as f64, y: y as f64 };
     unsafe {
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), 5, p, 0)); // move there first
@@ -664,6 +804,7 @@ pub fn click_at(x: i32, y: i32) {
         std::thread::sleep(Duration::from_millis(30));
         post_tagged(CGEventCreateMouseEvent(std::ptr::null(), kCGEventLeftMouseUp, p, 0));
     }
+    receipt.finish("click");
 }
 
 const kCGEventRightMouseUp: u32 = 4;
@@ -709,6 +850,7 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
                 Button::Middle => (kCGEventOtherMouseDown, kCGEventOtherMouseUp, 2),
             };
             let flags = mod_flags(mods);
+            let receipt = Receipt::begin();
             post_mouse(kCGEventMouseMoved, p, 0, 0, 0);
             std::thread::sleep(Duration::from_millis(20));
             for i in 1..=(*count as i64) {
@@ -717,6 +859,7 @@ pub fn pointer(input: &crate::shell_socket::PointerInput) -> bool {
                 post_mouse(up, p, b, i, flags);
                 std::thread::sleep(Duration::from_millis(40));
             }
+            receipt.finish("pointer");
             true
         }
         PointerInput::Drag { x, y, x2, y2, mods } => {
@@ -1564,6 +1707,7 @@ pub fn start(app: &AppHandle, binding: &str) {
     let _ = EVENTS.set(Mutex::new(tx));
     run_worker(app.clone(), rx);
     run_tap_thread();
+    run_receipt_tap();
     run_cursor_tracker(app.clone());
     log_line(&format!("companion: started on {} display(s), talk key {:?}", ds.len(), chord));
 }

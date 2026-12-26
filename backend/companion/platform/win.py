@@ -445,6 +445,12 @@ class WinPlatform:
             return f
         return dict(f, rect=self._map().rect_to_log(f["rect"]))
 
+    def click_receipt(self) -> dict | None:
+        return self.shell.click_receipt() if self.shell is not None else None
+
+    def windows_of(self, pid: int) -> dict | None:
+        return None  # not recorded on Windows yet
+
     def input(self, kind: str, **args) -> bool:
         if kind == "clipboard":
             return bool(self.src.set_clipboard(str(args.get("text") or "")))
