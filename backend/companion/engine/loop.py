@@ -3902,13 +3902,13 @@ class Engine:
                 and not self._new_line(cmd) else None
             try:
                 res = await self.actor(cmd, ctl, self._obs, confirmed)
+                self.acted += 1
+                self._driven += 1
+                self.acted_at = time.monotonic()
             finally:
                 if second is not None:
                     mark = self._made_before(second)
                     second.cancel()
-            self.acted += 1
-            self._driven += 1
-            self.acted_at = time.monotonic()
             if record is not None:
                 record.sent()
         if res.ok:
