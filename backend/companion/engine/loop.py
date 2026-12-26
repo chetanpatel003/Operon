@@ -48,6 +48,7 @@ from .safety import ALLOW, CONFIRM, DENY, FIELD_ROLES, READ_ONLY_KINDS, Safety, 
 
 TEXT_KINDS = frozenset({CommandKind.TYPE, CommandKind.KEY})  # the lines that put text in (a key line can paste)
 CLICKS = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT})
+OWN_WORDS = "sends_own_words"  # the card for words the AI wrote: a yes is always the user's
 GONE = frozenset({"off_window", "no_such_control"})  # a refused click whose control is not where it was (bug 40)
 # a done line saying text was written by this task
 WROTE_CLAIM = re.compile(r"\b(wrote|written|typed|drafted|composed|filled (it |them |the \w+ )?in|"
@@ -591,6 +592,10 @@ class _Finish(Exception):
         self.result = result
 
 
+def _same_box(a: Optional[Control], b: Optional[Control]) -> bool:
+    return a is not None and b is not None and a.role == b.role and (a.box == b.box if a.box and b.box else a.name == b.name)
+
+
 def describe(cmd: Command, ctl: Optional[Control]) -> str:
     """A command as a plan or card line, written by code. Never a typed value."""
     name = f'"{(ctl.name or ctl.role)[:40]}"' if ctl is not None else ""
@@ -1069,7 +1074,8 @@ class Engine:
         self._at_point: Optional[str] = None  # what the last step clicked by its point, in the planner's words
         self._aside = ""  # the command last held back for the words after it (right_box.aside)
         self._chat = ""  # the chat this task opened (a row named in the user's words): the send card names it
-        self._said_text = ""  # the words typed since the last send, for the send card when the box can't be read
+        self._said_box: Optional[Control] = None  # the box they went into, when it is known
+        self._said_text = ""  # the words typed in this place since the last send, for the send card when the box can't be read
         self._last_insert = ""  # what went into a box just before: "paste" or the typed text (asked_send.joined)
         self._pasted = False  # something was pasted since the last send: a send card says so (asked_send.Message.pasted)
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
@@ -2934,6 +2940,24 @@ class Engine:
         same = [c for c in self._obs.controls if (c.role or "").lower() in asked_send._BOXES and c.name == name]
         return same[0] if len(same) == 1 else Control(ref=0, role="textbox", name=name)
 
+    async def _send_card(self, cmd: Command, ctl: Optional[Control]) -> tuple[Optional[asked_send.Message], str]:
+        """What this press sends and to whom, and the card's words: the one place that writes them (bug 180). Read off
+        the box as it is now: a look from before the last words went in would show an old draft. What can't be read,
+        the card says."""
+        obs = await self.driver.observe() if self._stale and modes.acts(self.mode) else self._obs
+        msg = asked_send.reading(cmd, ctl, obs, self._typed, frozenset(self._people), pasted=self._pasted)
+        chat = self._chat
+        if msg is None or not msg.to:
+            # the box that has the keyboard isn't always on the list of controls, and it may name the person
+            at = await self._keyboard_box()
+            chat = (asked_send.named_box(at) if at is not None else "") or chat
+        if msg is None:
+            typed = self._said_text or (self._wrote.text if self._wrote is not None else "")
+            return None, asked_send.send_card(obs, approvals_mod.label_of(cmd, ctl), typed, self._pasted, chat)
+        if not msg.to and chat:
+            msg = dataclasses.replace(msg, to=chat)
+        return msg, asked_send.card(msg)
+
     async def _command(self, cmd: Command, t0: float, origin: str = "", use_model: bool = True) -> None:
         """One driver command, from a planner line or (E7) an instant command: safety, then the plan card (dry run)
         or act(). `origin` marks an instant command in the trace ("instant:<kind>"); its risk check never calls a
@@ -2997,7 +3021,7 @@ class Engine:
             verdict = order  # judged: no other check on this press
         elif verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
-            verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
+            verdict = Verdict(CONFIRM, OWN_WORDS, asked_send.card(asked_send.Message(self._wrote.text, "")))
         elif verdict.action == ALLOW and modes.acts(self.mode) and losses.key_deletes(cmd.key or "", self._obs)[0] \
                 and await self._key_deletes(cmd, use_model):
             verdict = Verdict(CONFIRM, "commit:delete", losses.card(losses.DELETE, cmd.key, app_of(self._obs), sure=False))
@@ -3936,25 +3960,21 @@ class Engine:
         looked = self._obs
         lost = tiers.loss_of(cmd, looked) or tiers.loss_of(cmd, looked, unsure=True) if looked is not None else ""
         # bug 119: a card for a press that ends, pays or orders keeps its own words, also when the key is Enter
-        if verdict.action == CONFIRM and verdict.rule in asked_send.RULES \
+        if verdict.action == CONFIRM and verdict.rule in (*asked_send.RULES, OWN_WORDS) \
                 and self.safety.commit_of(cmd, ctl, self._obs, self.request) not in OWN_CARD:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
-            msg = asked_send.reading(cmd, ctl, self._obs, self._typed, frozenset(self._people), pasted=self._pasted)
-            if msg is not None and not msg.to and self._chat:
-                msg = dataclasses.replace(msg, to=self._chat)
+            msg, words = await self._send_card(cmd, ctl)
             if msg is None and asked_send.sends(cmd, ctl):
-                # the box can't be read: the card still says what goes (the words typed, a paste) and to whom
-                verdict = dataclasses.replace(verdict, card=asked_send.send_card(
-                    self._obs, approvals_mod.label_of(cmd, ctl), self._said_text, self._pasted, self._chat))
+                verdict = dataclasses.replace(verdict, card=words)
             if msg is not None:
                 from .. import commits
 
                 # The user, 23 Dec (commits.ONLY): the one card of a send task is at Send, even when the request named
                 # the message and the person (that was the yes before): it shows exactly what goes, to whom
-                if not commits.ONLY and asked_send.asked(self.goal, msg, frozenset(self._people)):
+                if not commits.ONLY and verdict.rule != OWN_WORDS and asked_send.asked(self.goal, msg, frozenset(self._people)):
                     self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
                 else:
-                    verdict = dataclasses.replace(verdict, card=asked_send.card(msg))
+                    verdict = dataclasses.replace(verdict, card=words)
                 self.trace.event("send", peer_known=bool(msg.to), asked=self._approvals.has(cmd, ctl, self._obs, verdict.rule),
                                  rivals=len(self._people))  # never the message or a name
         if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs, verdict.rule):
@@ -3965,7 +3985,7 @@ class Engine:
             self.trace.event("confirm", rule=verdict.rule, answer="same_action")
         elif verdict.action == CONFIRM:
             if approvals_mod.purpose_of(cmd, ctl, verdict.rule) == approvals_mod.SEND and asked_send.generic(verdict.card):
-                verdict = dataclasses.replace(verdict, card=asked_send.send_card(self._obs, approvals_mod.label_of(cmd, ctl)))
+                verdict = dataclasses.replace(verdict, card=(await self._send_card(cmd, ctl))[1])
             card = verdict.card or f"{what}?"
             if approvals_mod.key_of(cmd, ctl, self._obs) in self._committed:
                 # live, 23 Dec round 5: the planner pressed "Submit order" again while the page was still loading
@@ -4210,7 +4230,10 @@ class Engine:
             self._pasted = True
         elif asked_send.sends(cmd, ctl):
             self._pasted, self._said_text = False, ""  # they went with that send
+        if cmd.kind in CLICKS and not _same_box(ctl, self._said_box) or cmd.kind == CommandKind.KEY and cmd.key == "Tab":
+            self._said_text = ""  # typed somewhere else (a chat app's search), not in the box that is sent (bug 180)
         if cmd.kind == CommandKind.TYPE and not (self._typed is not None and self._typed.search):
+            self._said_box = tctl
             self._said_text = (self._said_text + " " + cmd.text).strip() if self._said_text else cmd.text
         if cmd.kind == CommandKind.CLICK:
             self._chat = asked_send.opened_chat(ctl, self.goal) or self._chat

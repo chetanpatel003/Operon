@@ -363,7 +363,7 @@ async def test_live_23dec_paste_type_enter_asks_once_at_enter(yes):
     await Engine(goal="send the amazon link to bitchless bros on whatsapp with the message check this book out",
                  driver=d, planner=ScriptedPlanner(script), host=host, actor=actor, mode=Mode.DRIVE).run()
     assert len(host.cards) == 1, host.cards
-    assert host.cards[0] == 'Send what you pasted with "check this book out" to Bitchless Bros?', host.cards
+    assert host.cards[0].startswith('Send what you pasted with "check this book out" to Bitchless Bros?'), host.cards
     enters = [c for c, _ in actor.calls if c.kind.value == "key" and c.key == "Enter"]
     assert bool(enters) == yes  # a no: Enter is never pressed
 

@@ -756,7 +756,7 @@ def test_the_ais_own_words_are_never_sent_unseen():
     host.confirm = confirm
     asyncio.run(Engine(goal="reply to Sam", driver=d, planner=ScriptedPlanner(['type @2 "I quit"\nkey "Enter"\n', 'done "ok"\n']),
                        host=host, actor=DirectActor(d), quick=quick.ScriptedQuick({quick.RISK: 0.0})).run())
-    assert asked == ['Send "I quit"?']
+    assert len(asked) == 1 and asked[0].startswith('Send "I quit"')
 
 
 def test_a_key_pressed_a_number_of_times_runs_at_once():

@@ -42,6 +42,7 @@ class Message:
     text: str
     to: str
     pasted: bool = False  # something was pasted into the box too, and the box can't be read back to show it
+    read: bool = True  # the text was read off the box; False: it is only what Oculiz typed, and the card says so
     own: bool = True  # the box holds exactly what Oculiz typed this task; else it is only shown, never the yes
 
 
@@ -263,14 +264,18 @@ def _header(obs: Observation, box: Control, offered: frozenset) -> str:
     return next(iter(hits.values())) if len(hits) == 1 else ""
 
 
+def named_box(box: Control) -> str:
+    """The person a message box is named for ("Type a message to Chetan"), else ""."""
+    m = _BOX_TO.match((box.name or "").strip())
+    name = (m.group("a") or m.group("b") or "").strip(" .…") if m else ""
+    return name if _fold(name) and _fold(name) not in _NOT_A_NAME else ""
+
+
 def peer(obs: Observation, box: Control, offered: frozenset = frozenset()) -> str:
     """Whose chat is open, as the app itself says it: the message box's own name, else the one heading above it, else
     the chat's header when it is a name from the chat list."""
-    m = _BOX_TO.match((box.name or "").strip())
-    if m:
-        name = (m.group("a") or m.group("b") or "").strip(" .…")
-        if _fold(name) and _fold(name) not in _NOT_A_NAME:
-            return name
+    if name := named_box(box):
+        return name
     heads = {c.name.strip() for c in obs.controls if (c.role or "").lower() == "heading" and (c.name or "").strip()
              and c.box and box.box and c.box[1] < box.box[1] and c.box[0] >= box.box[0] - 120}
     return heads.pop() if len(heads) == 1 else _header(obs, box, offered)
@@ -289,6 +294,11 @@ def _named(words: str, person: str, text: str, f) -> bool:
     return bool(first) and first not in _NOT_A_NAME and len(first) > 1 and (within(full, rest) or within(first, rest))
 
 
+def _hides_paste(box: Control, typed: Optional[Typed], pasted: bool) -> bool:
+    """Something was pasted, and the box reads as only the words that were typed: the paste (a picture) isn't in them."""
+    return pasted and typed is not None and _same(_words(box), typed.text)
+
+
 def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optional[Typed],
             offered: frozenset = frozenset(), pasted: bool = False) -> Optional[Message]:
     """The message this press sends, read off the screen; None when the press isn't a send or it can't be read."""
@@ -303,15 +313,16 @@ def reading(cmd: Command, ctl: Optional[Control], obs: Observation, typed: Optio
         if box is None or len(str(box.value or "")) == clip.SHOWN_CHARS:
             return None  # a value this long was cut by the reader: the card uses the typed words, never half a message
         if _words(box):
-            return Message(_words(box), peer(obs, box, offered), own=False)
+            return Message(_words(box), peer(obs, box, offered), pasted=_hides_paste(box, typed, pasted), own=False)
         text = typed.text if typed is not None and not typed.search else ""
-        return Message(text, peer(obs, box, offered), pasted=pasted, own=False)
+        return Message(text, peer(obs, box, offered), pasted=pasted, own=False, read=False)
     if box is None:
         return None
     to = peer(obs, typed.ctl, offered) or peer(obs, box, offered)  # its name before the words went in, then now
     if _words(box):
-        return Message(_words(box), to, own=_same(_words(box), typed.text) and not pasted)
-    return Message(typed.text, to, pasted=pasted, own=False)
+        return Message(_words(box), to, pasted=_hides_paste(box, typed, pasted),
+                       own=_same(_words(box), typed.text) and not pasted)
+    return Message(typed.text, to, pasted=pasted, own=False, read=False)
 
 
 def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
@@ -329,15 +340,21 @@ def asked(words: str, msg: Message, people: frozenset = frozenset()) -> bool:
     return not rivals or all(said(f(msg.to), words) for f in _READINGS)
 
 
-def card(msg: Message) -> str:
+def _unread(msg: Message) -> str:
+    """What the card can't show, in plain words (bug 180): the message box, the person, or both."""
+    out = [] if msg.read else ["I can't read the message box" + (": this is what I typed." if msg.text.strip() else ".")]
+    return "".join(" " + x for x in (*out, *([] if msg.to else ["I can't see who it goes to."])))
+
+
+def card(msg: Message, on: str = "") -> str:
     text = " ".join(msg.text.split())
     short = text if len(text) <= 120 else text[:117] + "..."
     to = f" to {msg.to}" if msg.to else ""
     if not short:
-        return f"Send what's in the message box{to}?"
+        return f"Send what's in the message box{to}{on}?{_unread(msg)}"
     if msg.pasted:
-        return f'Send what you pasted with "{short}"{to}?'
-    return f'Send "{short}"{to}?'
+        return f'Send what you pasted with "{short}"{to}{on}?{_unread(msg)}'
+    return f'Send "{short}"{to}{on}?{_unread(msg)}'
 
 
 _ROWS = {"listitem", "row", "option", "dataitem", "gridcell", "treeitem"}
@@ -403,5 +420,6 @@ def send_card(obs: Observation, label: str, text: str = "", pasted: bool = False
     app = commits.app_label(str(getattr(obs, "where", "") or ""))[:40]
     on = f" on {app}" if app and not app.lower().startswith(("http://", "https://")) else ""
     if text or pasted:
-        return card(Message(text, to, pasted=pasted)).removesuffix("?") + f"{on}?"
-    return f"Send it to {to}{on} now?" if to else f'Send it now? Oculiz will press "{label or "Send"}"{on}.'
+        return card(Message(text, to, pasted=pasted, read=False), on)
+    rest = _unread(Message("", to, read=False))
+    return (f"Send it to {to}{on} now?" if to else f'Send it now? Oculiz will press "{label or "Send"}"{on}.') + rest
