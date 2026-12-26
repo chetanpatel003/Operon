@@ -2217,9 +2217,12 @@ class Engine:
             else:
                 obs = await self._read_screen()
                 seen, reads = press.mark.shows_change(obs, self._picture_changed), reads + 1
-            if seen is not False or astray or time.monotonic() - t0 >= watch_mod.FIRST_S or self._limit():
+            if seen or astray or time.monotonic() - t0 >= watch_mod.FIRST_S or self._limit():
                 break
             await self._pause(watch_mod.POLL_S)
+        if not seen and not astray and callable(peek):  # the quick reading has no picture: a whole look before a no
+            obs = await self._read_screen()
+            seen, reads = press.mark.shows_change(obs, self._picture_changed), reads + 1
         if self._judge(press, obs, seen, reads, t0) != watch_mod.CHANGED:
             self._stale = True
             raise _Replan()

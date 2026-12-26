@@ -113,3 +113,54 @@ async def test_an_enter_that_searches_is_judged_before_the_next_command(shows_s)
     else:
         assert not done or done[0] - page.pressed_at >= shows_s
         assert "Press Enter [done]" in p.requests[1].history
+
+
+async def test_plus_three_times_is_three_presses_when_the_count_goes_up():
+    page = Form(None)
+    real = page.act
+
+    async def act(command):
+        r = await real(command)
+        page.screens["before"].controls[2:] = [FakeControl("text", f"Quantity {page.presses + 1}")]
+        return r
+    page.act = act
+    _, p, took = await run(page, click(page) * 3, 'done "Three more."\n')
+    assert page.presses == 3 and len(p.requests) == 2 and took < 2.0
+
+
+async def test_what_only_the_picture_shows_lets_the_next_command_go(monkeypatch):
+    """A drawn counter: no control says it. The full look at the end has the picture."""
+    from backend.companion.engine.loop import Engine
+
+    page = Form(None)
+    monkeypatch.setattr(Engine, "_picture_changed", staticmethod(lambda was, now: bool(page.presses)))
+    real = page.observe
+
+    async def observe():
+        import dataclasses
+
+        from backend.companion.autopilot.types import Screenshot
+        return dataclasses.replace(await real(), image=Screenshot(f"p{page.presses}", (100, 80), (0, 0), 1.0))
+    page.observe = observe
+    _, p, _ = await run(page, click(page) + 'type @2 "blue"\n', 'done "Ok."\n')
+    assert page.typed_at is not None and "[done]" in p.requests[1].history
+
+
+async def test_a_moment_that_cant_be_read_doesnt_end_the_wait():
+    page = Form(0.5)
+    real, n = page.observe, []
+    page.peek = None  # a driver without the quick reading: whole looks
+
+    async def observe():
+        import dataclasses
+
+        obs = await real()
+        if page.presses and not n:
+            n.append(1)
+            return dataclasses.replace(obs, controls=())
+        if page.pressed_at is not None and time.monotonic() - page.pressed_at >= 0.5:
+            page.screens["before"].controls[2:] = [FakeControl("button", "Size 42")]
+        return obs
+    page.observe = observe
+    await run(page, click(page) + 'type @2 "blue"\n', 'done "Ok."\n')
+    assert n and page.typed_at is not None
