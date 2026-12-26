@@ -21,6 +21,7 @@ from .unseen import Unseen, mark
 from .watch import Poller
 
 _POPUP_LAYERS = {3, 8, 19, 101, 102}
+SPACE_WAIT_S = 1.5  # bring_back: how long the slide to another Space, or out of the Dock, may take
 SHOW_WAIT_S = 0.4  # show_window: how long a window may take to come forward
 DOCK_HWND = -2  # the Dock's stand-in window id: it has no app window of its own
 
@@ -392,6 +393,34 @@ class MacPlatform:
                     break
                 time.sleep(0.03)
             return True
+        except Exception:
+            return False
+
+    def bring_back(self, window: dict) -> bool:
+        """A window that isn't on the screen (another Space, minimised, its app hidden), on the screen: True only once
+        it is seen there. Bug 159 (live, 25 Dec): macOS made the app active and didn't go to its full-screen Space."""
+        if not isinstance(self.src, MacSource):
+            return False
+        from .. import ax
+
+        pid, hwnd = int((window or {}).get("pid") or 0), int((window or {}).get("hwnd") or 0)
+        rect, title = window.get("rect"), str(window.get("title") or "")
+        if pid <= 0 or not hwnd:
+            return False
+
+        def here() -> bool:
+            end = time.monotonic() + SPACE_WAIT_S
+            while True:
+                if any(int(w.get("hwnd") or 0) == hwnd for w in self.windows().stack):
+                    return True
+                if time.monotonic() >= end:
+                    return False
+                time.sleep(0.05)
+        try:
+            ax.unhide(pid)
+            ax.restore_window(pid, rect, title)
+            self.show_window(window)
+            return here() or (ax.pick_in_window_menu(pid, title) and here())
         except Exception:
             return False
 

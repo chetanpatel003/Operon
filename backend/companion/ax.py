@@ -1120,6 +1120,61 @@ def raise_window(pid: int, rect, title: str = "", timeout: float = 0.8) -> bool:
     return bool(_run(lambda: _raise_window(pid, rect, title), timeout))
 
 
+def _set_on_window(pid: int, rect, title: str, name: str, value) -> bool:
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    wins = _windows(_app(pid), rect)
+    read = [_read(w) or {} for w in wins]
+    i = pick_window([{"rect": a.get("rect"), "title": a.get("AXTitle")} for a in read], rect, title)
+    return i is not None and AXUIElementSetAttributeValue(wins[i], name, value) == 0
+
+
+def restore_window(pid: int, rect, title: str = "", timeout: float = 0.8) -> bool:
+    """One window of an app, out of the Dock if it was minimised there."""
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    return bool(_run(lambda: _set_on_window(pid, rect, title, "AXMinimized", False), timeout))
+
+
+def unhide(pid: int, timeout: float = 0.3) -> bool:
+    """An app hidden with Cmd+H, shown again."""
+    from ApplicationServices import AXUIElementSetAttributeValue
+
+    if pid <= 0 or pid in (os.getpid(), os.getppid()):
+        return False
+    return bool(_run(lambda: AXUIElementSetAttributeValue(_app(pid), "AXHidden", False) == 0, timeout))
+
+
+def window_item(menus: list[list[str]], title: str):
+    """(menu, item) of a window in its app's Window menu, by its exact title. Only the last two menus are read (Window,
+    then Help, in every language): nowhere else can an item by that name be something other than a window. None: it
+    isn't there, or two are named so."""
+    want = fold(title)
+    hits = [(m, i) for m in range(max(0, len(menus) - 2), len(menus)) for i, name in enumerate(menus[m])
+            if want and fold(name) == want]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _pick_in_window_menu(pid: int, title: str) -> bool:
+    from ApplicationServices import AXUIElementPerformAction
+
+    bar = _attr(_app(pid), "AXMenuBar")
+    tops = list(_attr(bar, "AXChildren") or []) if bar is not None else []
+    items = [[] for _ in tops]
+    for m in range(max(0, len(tops) - 2), len(tops)):
+        for menu in _attr(tops[m], "AXChildren") or []:
+            items[m] += list(_attr(menu, "AXChildren") or [])
+    at = window_item([[str(_attr(i, "AXTitle") or "") for i in menu] for menu in items], title)
+    return at is not None and AXUIElementPerformAction(items[at[0]][at[1]], "AXPress") == 0
+
+
+def pick_in_window_menu(pid: int, title: str, timeout: float = 1.5) -> bool:
+    """Choose a window in its app's own Window menu, which goes to it wherever it is (another Space too)."""
+    if pid <= 0 or not title or pid in (os.getpid(), os.getppid()):
+        return False
+    return bool(_run(lambda: _pick_in_window_menu(pid, title), timeout))
+
+
 def is_active(pid: int, timeout: float = 0.3) -> bool | None:
     """The app is the active one, as it says itself (read only); None when it can't be read."""
     got = _run(lambda: _attr(_app(pid), "AXFrontmost"), timeout) if pid > 0 else None

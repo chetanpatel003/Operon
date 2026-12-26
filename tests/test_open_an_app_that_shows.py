@@ -90,7 +90,7 @@ def opened(installed, monkeypatch):
     monkeypatch.setattr(entry, "_is_mac", lambda: True)
     monkeypatch.setattr(entry, "DRIVER_FACTORY", None)
     wait = entry._wait_for_new_front
-    monkeypatch.setattr(entry, "_wait_for_new_front", lambda before, **k: wait(before, limit_s=0.1, **k))
+    monkeypatch.setattr(entry, "_wait_for_new_front", lambda before, **k: wait(before, **{**k, "limit_s": 0.1}))
     monkeypatch.setattr(apps, "_win", lambda os_name=None: False)
     installed(Quarkle={"CFBundleIdentifier": "com.example.quarkle"}, Tray={"LSUIElement": True})
 

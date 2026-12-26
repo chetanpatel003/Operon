@@ -3280,6 +3280,9 @@ class Engine:
                     await self._forward()
             except Exception:
                 pass
+            if line := getattr(self.opener, "no_window", ""):  # bug 159: opened means its window is on the screen
+                self.trace.event("open", phase="no_window")
+                raise _Finish(self._result(DONE if just_open(self.goal) else FAILED, line))
             if whole:
                 raise _Finish(self._result(DONE, f"Opened {self._backup.text}."))
             return
