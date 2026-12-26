@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol, Sequence
 
-from .. import profiles
+from .. import losses, profiles
 from .. import scope as gate_scope
 from .. import tasks as tasks_mod
 from ..engine import refind
@@ -328,6 +328,7 @@ class Autopilot:
         self.visited: set[str] = set()
         self.history: list[str] = []
         self.undo_stack: list[_Undo] = []
+        self._typing = False  # the last thing done was typing in a box (Delete keys after it are part of it)
         self._stop = False
         self._ours: frozenset = frozenset()
         self._carded = False
@@ -656,7 +657,8 @@ class Autopilot:
                        reply: Optional[DecideReply], tag: str, confirmed: bool = False,
                        check_result: bool = True, target=None) -> _Attempt:
         ctl = obs.control(cmd.ref) if cmd.ref is not None else None
-        verdict = tiers.check(cmd, obs, self.scope, min_tier=min_tier, visited=frozenset(self.visited))
+        verdict = tiers.check(cmd, obs, self.scope, min_tier=min_tier, visited=frozenset(self.visited),
+                              in_box=await self._key_in_a_box(cmd, obs))
         tier = verdict.tier
         called = reply is not None
         if not tag:
@@ -1013,8 +1015,21 @@ class Autopilot:
         except asyncio.TimeoutError:
             return _TIMEOUT
 
+    async def _key_in_a_box(self, cmd: Command, obs: Observation) -> Optional[bool]:
+        """Bug 68: a Delete key edits in a text box and may delete anywhere else. The driver reads where the keyboard is;
+        where it can't and the look shows no focus either, the box just typed in still has it."""
+        if cmd.kind != CommandKind.KEY or cmd.key not in losses.DELETE_KEYS:
+            return None
+        read = getattr(self.driver, "typing_in", None)
+        at = await self._call(read()) if callable(read) else None
+        if isinstance(at, dict):
+            return bool(at["box"] or at["secure"])
+        return True if self._typing and not any("focused" in c.state for c in obs.controls) else None
+
     def _record_done(self, cmd: Command, ctl: Optional[Control], obs: Observation, old_value: Optional[str]) -> None:
         """"What Oculiz did": one line by code (control name and site, never a typed value), undo where there is one."""
+        if cmd.kind != CommandKind.WAIT_FOR and cmd.key not in losses.DELETE_KEYS:
+            self._typing = cmd.kind == CommandKind.TYPE
         host = scope_mod.site_of(obs.where) or obs.where
         name = tiers._control_name(ctl)
         line = {

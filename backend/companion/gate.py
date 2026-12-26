@@ -438,6 +438,14 @@ def only_commits(d: Decision, kind: str, args: dict, *, label: str = "", control
         if d.row == "traced":
             return d  # a page or a file supplied it: it still asks
         committed = ""  # asking an AI assistant is a search, not a message to a person: as the engine judges it
+    lost = str(screen.get("loss") or "") if kind in ("click", "key") else ""
+    if kind == "key" and str(args.get("key") or "") in ("Enter", "Space") and ((control or {}).get("focus") or {}).get("known"):
+        lost = str((control or {})["focus"].get("loss") or "")  # what has the keyboard, read just now
+    if not committed and lost:
+        from . import losses  # bug 68: it deletes for good, or cancels an order: asked for or not
+
+        said = str(((control or {}).get("focus") or {}).get("name") or "") if kind == "key" else label
+        return _replace(d, verdict=ASK, row="commit", summary=losses.card(lost, said, app, sure=not screen.get("unsure")))
     if committed and kind == "key":  # its words name what the key presses, or the box it sends from
         focus = (control or {}).get("focus") or {}
         d = _replace(d, summary=commits.card_line(committed, str(focus.get("name") or ""), app, session))

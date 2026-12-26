@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional, Protocol, Sequence
 
 from ...same_name import either, fold, program, words as name_words
+from .. import commits as commits_mod, losses
 from ..autopilot import errors, keys as keys_mod, tiers, translator
 from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
@@ -865,7 +866,7 @@ def key_as_control(line: str, obs: Optional[Observation]) -> str:
 
 
 KIND_UNKNOWN = "kind_unknown"  # the card of a press that sends if the request does, and nobody could say (bug 123)
-OWN_CARD = frozenset({"end", "pay", "order"})  # commits.py's kinds whose card is never reworded as a send
+OWN_CARD = frozenset({"end", "pay", "order", "delete", "cancel"})  # commits.py's kinds whose card is never reworded as a send
 OWN_KEY_LINE = "Force quitting, logging out and locking are yours to do: I don't press those keys."
 
 PLANNER_MISTAKES = frozenset({"invented_value", "check:off_window", "check:no_such_control", "check:control_disabled",
@@ -1009,6 +1010,7 @@ class Engine:
         self._seen = None  # the last picture the planner was shown
         self._shortcuts: dict = {}  # (app, window, shortcut) -> it sends or submits (bug 106)
         self._presses: dict = {}  # a button on a page (unplaced.page_key) -> it may send (bug 122)
+        self._loss_yes: Optional[losses.Yes] = None  # the yes to a delete or a cancel, for the dialog it opens (bug 68)
         self._kind_ask: Optional[tuple] = None  # (the request, the quick check on what it commits to) (bug 123)
         self._own_key = False  # the last line refused was a shortcut only the user presses
         self.tasks = tasks_mod.TaskList(goal=goal)
@@ -2703,12 +2705,15 @@ class Engine:
         elif verdict.action == ALLOW and asked_send.sends_unseen(cmd, self._wrote, self._obs.where or "") \
                 and not await self._keeps_to_itself(cmd, use_model):
             verdict = Verdict(CONFIRM, "sends_own_words", asked_send.card(asked_send.Message(self._wrote.text, "")))
+        elif verdict.action == ALLOW and modes.acts(self.mode) and losses.key_deletes(cmd.key or "", self._obs)[0] \
+                and await self._key_deletes(cmd, use_model):
+            verdict = Verdict(CONFIRM, "commit:delete", losses.card(losses.DELETE, cmd.key, app_of(self._obs), sure=False))
         elif verdict.action == ALLOW and use_model and cmd.kind == CommandKind.KEY and keys_mod.unfamiliar(cmd.key) \
                 and self.mode != Mode.DRY_RUN and await self._shortcut_commits(cmd):
             verdict = Verdict(CONFIRM, "shortcut", f"Press {cmd.key} in {app_of(self._obs)}? It may send or submit "
                                                    "something.")
-        elif verdict.action == ALLOW and use_model and modes.acts(self.mode) and verdict.rule != "search_enter":
-            card = await self._may_send_unnamed(cmd)
+        elif verdict.action == ALLOW and modes.acts(self.mode) and verdict.rule != "search_enter":
+            card = await self._may_send_unnamed(cmd, use_model)
             verdict = Verdict(CONFIRM, unplaced_mod.RULE, card) if card else verdict
         what = describe(cmd, ctl)
         extra = {"origin": origin} if origin else {}
@@ -2777,11 +2782,61 @@ class Engine:
                 self._kind_ask = None
         return None
 
-    async def _may_send_unnamed(self, cmd: Command) -> str:
+    async def _key_deletes(self, cmd: Command, use_model: bool) -> bool:
+        """Bug 68: a Delete key outside a text box, with something selected: may it delete for good? No answer: yes."""
+        read, obs = getattr(self.driver, "typing_in", None), self._obs
+        at = await read() if callable(read) else None
+        if at is not None and (at["box"] or at["secure"]):
+            return False
+        if self._stale:
+            try:
+                obs = await self.driver.observe()
+            except Exception:
+                pass
+        if not losses.key_deletes(cmd.key, obs, False if at is not None else None)[0]:
+            return False
+        ans = await quick_mod.ask(self.quick if use_model else None, quick_mod.DELETES,
+                                  losses.key_question(cmd.key, obs, self.request))
+        out = ans.value if ans.source == "model" else None
+        self.trace.event("quick", question="deletes", answer=out, by=ans.source, ms=ans.ms)
+        return out is not False
+
+    async def _yes_covers(self, cmd: Command, verdict: Verdict) -> bool:
+        """Bug 68: the user's yes to a delete or a cancel covers the "Yes" of the dialog that press opened, once, while
+        it is about the same thing. When the rules can't tell, the quick check says; no answer: it asks again."""
+        yes = self._loss_yes
+        if yes is None or cmd.kind not in CLICKS | {CommandKind.KEY}:
+            return False
+        press = tiers.pressed(cmd, self._obs)
+        kind = tiers.loss_of(cmd, self._obs) or tiers.loss_of(cmd, self._obs, unsure=True)
+        if press is None or kind != yes.kind and not (not kind and verdict.rule == unplaced_mod.RULE):
+            return False
+        screen = losses.screen_of(self._obs)
+        same = losses.same_thing(yes, press.name, screen)
+        if same is None:
+            ans = await quick_mod.ask(self.quick, quick_mod.SAME, losses.question(yes, press.name, screen))
+            same = ans.source == "model" and ans.value is True
+            self.trace.event("quick", question="same", answer=ans.value, by=ans.source, ms=ans.ms)
+        return bool(same)
+
+    def _keep_loss_yes(self, cmd: Command, ctl: Optional[Control], verdict: Verdict, kind: str, before, asked: bool) -> None:
+        """After a press: the yes just given for it, for the dialog it may have opened. Any other press ends the last."""
+        if kind and asked:
+            name = tiers.losses_name(cmd, before) or approvals_mod.label_of(cmd, ctl)
+            self._loss_yes = losses.yes_to(kind, verdict.card, name, self.request, losses.screen_of(before))
+        elif cmd.kind in (CommandKind.OPEN_URL, CommandKind.OPEN_APP, CommandKind.KEY) \
+                or cmd.kind in CLICKS and (ctl is None or (ctl.role or "").lower() not in commits_mod.NOT_BUTTONS):
+            self._loss_yes = None  # ticking a reason in the dialog keeps it
+
+    async def _may_send_unnamed(self, cmd: Command, use_model: bool = True) -> str:
         """Bug 122: the card for a press that may be the send in words Oculiz's rules can't place, or "". The quick
         check says; no answer asks. An answer holds for that button on the same page only (unplaced.page_key). The step
         right after typing in a search box runs the search or picks a result, as Enter there does."""
-        if self._typed is not None and self._typed.search:
+        if not use_model and (self._obs is None or not getattr(tiers.unplaced(
+                cmd, self._obs, self.safety.scope(self.request)), "why", "") in losses.LOSSES):
+            return ""  # an instant command has no check to ask: only what may delete or cancel asks
+        if self._typed is not None and self._typed.search and not (
+                self._obs is not None and tiers.loss_of(cmd, self._obs, unsure=True)):
             return ""
         obs = self._obs
         old = self._stale and cmd.kind in (CommandKind.KEY, CommandKind.CLICK_AT)  # a click's look is already fresh
@@ -2800,7 +2855,8 @@ class Engine:
         known = unplaced_mod.page_key(press, obs)
         out = self._presses.get(known) if known is not None else None
         if out is None:
-            ans = await quick_mod.ask(self.quick, quick_mod.PRESS, unplaced_mod.question(cmd, press, obs, self.request))
+            ans = await quick_mod.ask(self.quick if use_model else None, quick_mod.PRESS,
+                                      unplaced_mod.question(cmd, press, obs, self.request))
             out = ans.value if ans.source == "model" else None
             self.trace.event("quick", question="press", answer=out, by=ans.source, ms=ans.ms)
             if known is not None and out is not None:
@@ -2867,21 +2923,23 @@ class Engine:
             except Exception:
                 pass
         buttons = commits.order_buttons(obs)
-        if commits.writes_email(obs) or not buttons and commits.PAY not in commits.task_kinds(self.safety.scope(self.request)):
+        pays = bool(buttons) or commits.PAY in commits.task_kinds(self.safety.scope(self.request))
+        form = losses.filled_form(obs)  # bug 68: Enter sends a website's form as its button does
+        if commits.writes_email(obs) or not pays and not form:
             return None
-        place, doubt = orders.place(name, page, obs), Verdict(CONFIRM, orders.RULE, orders.doubt_card(cmd.key, name))
+        place, doubt = orders.place(name, page, obs), Verdict(CONFIRM, orders.RULE, orders.doubt_card(cmd.key, name, pays))
         self._order_place = place
         if place == self._order_went:
             # an order's Enter went there and the page is still the same: never again without a yes (bug 63)
             return dataclasses.replace(doubt, card="This was already pressed once and may have gone through. " + doubt.card)
         if not use_model or self.quick is None:
-            return doubt if buttons else None
+            return doubt if buttons or form else None
         ans = await quick_mod.ask(self.quick, quick_mod.ORDERS, orders.question(cmd.key, name, page, obs, self.goal))
         out = ans.value if ans.source == "model" else None
         self.trace.event("quick", question="orders", answer=out, by=ans.source, ms=ans.ms, button=bool(buttons))
         if out is None:
             return doubt
-        return Verdict(CONFIRM, orders.RULE, commits.card_line(commits.ORDER, app=app_of(obs))) if out \
+        return Verdict(CONFIRM, orders.RULE, commits.card_line(commits.ORDER if pays else commits.SUBMIT, app=app_of(obs))) if out \
             else Verdict(ALLOW, "orders_nothing")
 
     async def _reaches_nobody(self, cmd: Command, name: str, page: str) -> bool:
@@ -3546,7 +3604,9 @@ class Engine:
                 self.trace.event("verify", outcome="failed_before_next", **self._ledger.counts())
                 self._miss("check_failed")
                 raise _Replan()
-        confirmed = False
+        confirmed = asked_now = False
+        looked = self._obs
+        lost = tiers.loss_of(cmd, looked) or tiers.loss_of(cmd, looked, unsure=True) if looked is not None else ""
         # bug 119: a card for a press that ends, pays or orders keeps its own words, also when the key is Enter
         if verdict.action == CONFIRM and verdict.rule in asked_send.RULES \
                 and self.safety.commit_of(cmd, ctl, self._obs, self.request) not in OWN_CARD:
@@ -3572,6 +3632,9 @@ class Engine:
         if verdict.action == CONFIRM and self._approvals.has(cmd, ctl, self._obs, verdict.rule):
             confirmed = True  # item 4: the user said yes to this (or to sending here) earlier in the task: not twice
             self.trace.event("confirm", rule=verdict.rule, answer="approved_earlier")
+        elif verdict.action == CONFIRM and await self._yes_covers(cmd, verdict):
+            confirmed = True  # bug 68: the dialog of the press they said yes to
+            self.trace.event("confirm", rule=verdict.rule, answer="same_action")
         elif verdict.action == CONFIRM:
             if approvals_mod.purpose_of(cmd, ctl, verdict.rule) == approvals_mod.SEND and asked_send.generic(verdict.card):
                 verdict = dataclasses.replace(verdict, card=asked_send.send_card(self._obs, approvals_mod.label_of(cmd, ctl)))
@@ -3584,7 +3647,7 @@ class Engine:
             if not yes:
                 self.tasks.add_command(what, cmd.kind.value, tasks_mod.SKIPPED, verdict.rule)
                 raise _Finish(self._result(DECLINED, "OK, I didn't do that. Nothing else changed."))
-            confirmed = True
+            confirmed = asked_now = True
             self._approvals.grant(cmd, ctl, self._obs, verdict.rule)
         if self.stopped():  # the user may have stopped it while the card was up
             raise _Finish(self._result(STOPPED, "Stopped."))
@@ -3663,6 +3726,8 @@ class Engine:
         if asked_send.pastes(cmd) and res.ok and modes.acts(self.mode):
             await self._paste_landed()
         self._note_step(cmd, ctl)
+        if res.ok and cmd.kind not in READ_ONLY_KINDS:
+            self._keep_loss_yes(cmd, ctl, verdict, lost, looked, asked_now)
         if confirmed and res.ok and verdict.rule in (unplaced_mod.RULE, KIND_UNKNOWN):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # the same name on the next step is another press
         if confirmed and res.ok and verdict.rule == orders.RULE:
@@ -3670,7 +3735,8 @@ class Engine:
             self._order_went = self._order_place
         if confirmed and res.ok and not unsent and self.safety.commit_of(cmd, ctl, self._obs, self.request):
             self._approvals.spend(cmd, ctl, self._obs, verdict.rule)  # one yes, one press of a commit
-            self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
+            if not lost:  # the next Delete is for another thing: it asks as itself (bug 68)
+                self._committed.add(approvals_mod.key_of(cmd, ctl, self._obs))
         if link and res.ok and modes.acts(self.mode):
             self.trace.event("clip", phase="copy_link", got=await clip.make_sure_copied(link))  # never the address
         self._clicked = ctl if cmd.kind == CommandKind.CLICK else None
