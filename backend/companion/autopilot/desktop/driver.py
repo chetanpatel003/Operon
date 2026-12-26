@@ -29,6 +29,7 @@ scroll without Drive (the wheel goes where the pointer is), back and open_url (t
 from __future__ import annotations
 
 import asyncio
+import collections
 import re
 import time
 from typing import Optional
@@ -85,6 +86,8 @@ WAIT_FOR_S = 15.0  # how long one wait_for watches for its words. Live, 19 Dec: 
 # again and decides: another wait if something is still loading, or another way
 SCROLL_NOTCHES = 3  # Freefall parity: a scroll with no count moves this many wheel notches
 STILL_S = 0.2  # between two pictures of a spot, to see whether it stands still
+FILLS_IN = frozenset({"text", "image", "listitem", "dataitem", "treeitem", "header"})  # what a sheet may show late
+OPENS_WITHIN_S = 5.0  # a sheet that comes up this soon after a step of ours is what that step opened
 DRAGS_KEPT = 50  # earlier drags remembered (_moved_here): more than one reply holds
 NAME_MIN = 0.8  # find(): how close a name must be (fingerprint.name_score) for the same control
 
@@ -108,6 +111,8 @@ class DesktopDriver:
     gates_keys = True  # a key is judged by this driver's own gate, with the focus read as it is pressed (bug 71)
 
     page_unread = ""  # bug 61: a browser's window worked in as an app: why its page couldn't be read (turn.page_unread)
+
+    _ours: frozenset = frozenset()  # the sheets and dialogs a step of ours brought up (sensitive.dialog_key)
 
     def __init__(self, turn, window: dict, host=None, profile: str = PROFILE_NAME,
                  limits: TaskLimits = TaskLimits(), watch: bool = True, poll: bool = True,
@@ -140,7 +145,9 @@ class DesktopDriver:
         self._refs = ctl.Refs()
         self._raw: dict[int, dict] = {}
         self._looked: Optional[Observation] = None  # the last look: what kind of screen a key is pressed on
-        self._ours: frozenset = frozenset()
+        self._dialogs: collections.Counter = collections.Counter()  # what every one had on the last look
+        self._stepped: Optional[tuple] = None   # our last step: when it began and when it was done
+        self.whose = ""  # what sensitive.py found at the point a step was refused at (sign_in, code, ..., dialog)
         self._pressed: Optional[dict] = None  # the last click that went through: its window, its place, how (bug 40)
         self._again: Optional[dict] = None    # the same, while the command being run is that press once more
         self.chosen_on: Optional[Observation] = None  # the look the next command was chosen on (GateActor sets it)
@@ -248,6 +255,7 @@ class DesktopDriver:
             by_ref[ref] = c
             out.append(ctl.to_control(c, ref))
         self._raw = by_ref
+        self._note_dialogs(raw)
         seen = getattr(self, "_seen", None)
         if seen is None or len(seen) > SEEN_MAX:
             seen = self._seen = {}
@@ -266,6 +274,28 @@ class DesktopDriver:
         while len(self._raws) > LOOKS_KEPT:
             self._raws.pop(next(iter(self._raws)))
         return self._looked
+
+    def _note_dialogs(self, raw: list) -> None:
+        """Bug 160: whose the sheets and dialogs on this look are. New ones soon after a step of ours are its result,
+        unless the user clicked or typed since that step began. Rows, text and pictures that fill in later are ours too
+        while all we knew of it is still there. A button or a field that is new later, or a second one of a name ours
+        has, is another dialog's: nothing read here tells two sheets apart, so it is the user's. One that was already
+        up, or came up by itself, never is ours."""
+        from ... import sensitive
+
+        count = collections.Counter(sensitive.dialog_key(c) for c in raw if c.get("dialog") in sensitive.DIALOG_KINDS)
+        now, was = frozenset(count), self._dialogs
+        new, ours = now - frozenset(was), self._ours & now
+        if new and self._stepped is not None:
+            began, ended = self._stepped
+            alone = max(self.signals.user_at.values(), default=-1e9) < began
+            if alone and self.signals._clock() - ended <= OPENS_WITHIN_S:
+                ours |= new
+            elif alone and self._ours and self._ours <= now:
+                ours |= {k for k in new if k[0] in FILLS_IN}
+        if self._stepped is None or self.signals._clock() - self._stepped[1] > OPENS_WITHIN_S:
+            ours -= {k for k in ours & frozenset(was) if k[0] not in FILLS_IN and count[k] > was[k]}
+        self._ours, self._dialogs = ours, count
 
     def want_screenshot(self) -> None:
         """H2: the loop's hint after a step failed (no such control, or nothing changed): the next look carries a
@@ -397,7 +427,10 @@ class DesktopDriver:
         chosen, self.chosen_on = getattr(self, "chosen_on", None), None
         self._from = next((o for o in (chosen, self._looked) if o is not None and command.ref is not None
                            and o.control(command.ref) is not None), None)
+        began, self.whose = self.signals._clock(), ""
         r = await self._act(command)
+        if r.ok or r.reason == errors.NOTHING_CHANGED:
+            self._stepped = (began, self.signals._clock())
         self._again = None
         if r.ok and press:
             self._pressed = press
@@ -716,7 +749,9 @@ class DesktopDriver:
             return errors.OFF_WINDOW
         if hit.get("password") or hit.get("secure"):
             return errors.SECURE_FIELD
-        if sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit)) is not None:
+        found = sensitive.classify(list(self._raw.values()) + [dict(hit)], target=dict(hit), ours=self._ours)
+        if found is not None:
+            self.whose = found.kind
             return errors.SENSITIVE_REGION
         # What the AI sees is the truth; the app's own names only help. Live, 19 Dec (Notepad): the AI saw the empty page
         # and clicked it three times, and each click was refused because the app calls that place something else. An
@@ -851,7 +886,7 @@ class DesktopDriver:
         owner, mine = int(now.get("pid") or 0), int(self.scope.window.get("pid") or 0)
         return bool(now) and not (owner and mine and owner != mine) and not (now.get("password") or now.get("secure")) \
             and _same_control(now, want) \
-            and sensitive.classify(list(self._raw.values()) + [dict(now)], target=dict(now)) is None
+            and sensitive.classify(list(self._raw.values()) + [dict(now)], target=dict(now), ours=self._ours) is None
 
     async def _reach(self, P, x: float, y: float, raw, before, want):
         """The pointer on the target: at (x, y), else at another point of the same control `want` that isn't covered.
