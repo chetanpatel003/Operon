@@ -37,13 +37,14 @@ from .open_doc import watches
 from . import instant as instant_mod, modes, quick as quick_mod, refused, right_box, routines as routines_mod
 from . import tasks as tasks_mod
 from . import unplaced as unplaced_mod
+from . import watch as watch_mod
 from .frames import FrameGate
 from .killswitch import KillSwitch
 from .lines import MAX_LINE, LineReader, TooLong
 from .lines import answer as answer_words, is_attempt
 from .modes import Mode
 from .planner import MAX_LINES, PlanRequest, PlannerError
-from .safety import ALLOW, CONFIRM, DENY, READ_ONLY_KINDS, Safety, Verdict, _app as app_of
+from .safety import ALLOW, CONFIRM, DENY, FIELD_ROLES, READ_ONLY_KINDS, Safety, Verdict, _app as app_of
 
 TEXT_KINDS = frozenset({CommandKind.TYPE, CommandKind.KEY})  # the lines that put text in (a key line can paste)
 CLICKS = frozenset({CommandKind.CLICK, CommandKind.CLICK_AT})
@@ -93,6 +94,24 @@ LIMIT_LINES = {
     "looks": "I've stopped here: this is taking more steps than it should. Say \"continue\" to carry on.",
     "commands": "I've stopped here: this is taking more steps than it should. Say \"continue\" to carry on.",
 }
+
+
+@dataclass
+class _Press:
+    """A press whose effect is still to be seen (watch.py): the screen it was chosen from, its line in the task list, what
+    it was, its key in the lists of what was tried, whose window took it, and what the planner was told ("" so far).
+    `peeked`: the mark is a reading made right before the press, to be compared with readings made the same way.
+    `shows`: False where nothing need show (a text box that is given the cursor, a point in a page with no picture)."""
+    mark: watch_mod.Mark
+    entry: tasks_mod.Entry
+    what: str
+    key: tuple
+    landed: Optional[str] = None
+    shows: bool = True
+    peeked: bool = False
+    target: Optional[tuple] = None  # where the control was
+    commits: bool = False           # it sends, submits, orders or pays
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -604,6 +623,7 @@ def describe(cmd: Command, ctl: Optional[Control]) -> str:
 
 
 REBIND_WAIT_S = 1.0  # G1: after an open, the browser's or app's window takes a moment to come to the front
+_PUTS_CURSOR = FIELD_ROLES - {"combobox"}  # a click in one of these only puts the cursor there: nothing else shows
 SETTLE_READS, SETTLE_WAIT_S = 6, 0.4  # bug 80: how often, and how far apart, a page is read until it stops changing
 START_TRIES = 16  # half a second each: how long a video may take to start
 CLICK_AT_HALF = 12  # E2: a click_at is ringed as a small square around its point (logical points)
@@ -1076,6 +1096,9 @@ class Engine:
         self._unread = ""  # this reply's last command that couldn't be, and why (for the planner)
         self._covered: Optional[tuple] = None  # (the window in the way, the first look whose planner was told of it)
         self._unseen = False  # an action since the last look whose effect nothing confirmed
+        self._marked_at: Optional[float] = None  # when the second reading before a press had ended
+        self._press: Optional[_Press] = None  # the last action, a press whose effect is still to be seen (watch.py)
+        self._unseen_presses: dict[tuple, int] = {}  # presses nothing was seen from, by control
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
         self.last_exchange = last_exchange  # {"words", "reply"}: what "it" or "that" in a follow-up may mean
@@ -2055,6 +2078,147 @@ class Engine:
         return (obs.title, obs.where, tuple((c.role, c.name, c.value, tuple(sorted(c.state - {"focused"})))
                                             for c in obs.controls[:300]))
 
+    async def _second_mark(self) -> Optional[watch_mod.Mark]:
+        """The task's window read once more while the target is shown, before the press: what moves by itself. None
+        when this driver can't, or it fails: the look the press was chosen from is then the only mark."""
+        peek = getattr(self.driver, "peek", None)
+        try:
+            mark = watch_mod.Mark(self._obs).also(await peek()) if callable(peek) and self._obs is not None else None
+        except Exception:
+            return None
+        self._marked_at = time.monotonic()
+        return mark
+
+    def _made_before(self, second: Optional[asyncio.Task]) -> Optional[watch_mod.Mark]:
+        """That second reading, when it had ended before the driver began to act. A later one may already show what the
+        press did, and would pass it off as moving by itself; so would one whose time isn't known."""
+        began = getattr(self.driver, "sending_at", None)
+        if second is None or not second.done() or second.cancelled() or began is None or self._marked_at is None:
+            return None
+        return second.result() if self._marked_at <= began else None
+
+    def _pressed_on(self, cmd: Command, ctl: Optional[Control], res, entry, what: str, key: tuple, mark) -> None:
+        """This action is what the next look is about: a press the driver can't vouch for (changed None). Reading (a
+        scroll, a wait) keeps the press before it; anything else ends it: what shows next may be its doing."""
+        if cmd.kind in READ_ONLY_KINDS:
+            return
+        self._drop_press()
+        enter = self._is_enter(cmd)
+        if not (enter or cmd.kind in CLICKS) or not res.ok or res.changed is not None or self._obs is None:
+            return
+        if enter and self._new_line(cmd):
+            return  # only a new line in a text: nothing to wait for
+        if enter:
+            self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key, peeked=mark is not None)
+            return
+        shows = (ctl.role or "").lower() not in _PUTS_CURSOR if ctl is not None else self._obs.image is not None
+        self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key,
+                             self._record.landed if self._record is not None else None, shows,
+                             target=ctl.box if ctl is not None else None,
+                             commits=bool(self.safety.commit_of(cmd, ctl, self._obs, self.request)))
+
+    @staticmethod
+    def _is_enter(cmd: Command) -> bool:
+        return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in ("enter", "return")
+
+    def _new_line(self, cmd: Command) -> bool:
+        """This Enter is only a new line in the box the keyboard is in, by the safety check's own word on it."""
+        from .. import commits
+
+        return self._is_enter(cmd) and commits.enter_in(self.safety.checked or "") == commits.NEW_LINE
+
+    async def _before_enter(self) -> Optional[watch_mod.Mark]:
+        """The window right before an Enter: what was typed since the look is no reaction to the Enter. None when this
+        driver can't read it so."""
+        peek, t0 = getattr(self.driver, "peek", None), time.monotonic()
+        try:
+            got = await peek() if callable(peek) and self._obs is not None else None
+        except Exception:
+            got = None
+        self.trace.event("before_enter", ms=int((time.monotonic() - t0) * 1000), read=bool(got))
+        return watch_mod.Mark(dataclasses.replace(self._obs, controls=tuple(got), image=None)) if got else None
+
+    async def _shows(self, press: _Press, obs: Observation) -> Optional[bool]:
+        if press.peeked and not watch_mod.moved_on(press.mark.look, obs):
+            try:
+                obs = dataclasses.replace(obs, controls=tuple(await self.driver.peek()), image=None)
+            except Exception:
+                return None
+        return press.mark.shows_change(obs, self._picture_changed)
+
+    def _drop_press(self) -> None:
+        if self._press is not None and self._press.note in self._answers:
+            self._answers.remove(self._press.note)  # advice about that press only
+        self._press = None
+
+    @staticmethod
+    def _picture_changed(was, now) -> bool:
+        gate = FrameGate()
+        gate.pick(was)
+        return bool(gate.changed(now))
+
+    async def _pause(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self._stop.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+        if self.stopped():
+            raise _Finish(self._result(STOPPED, "Stopped."))
+
+    async def _watch(self, obs: Observation) -> Observation:
+        """Check: `obs` is the first look after a press. Nothing on it yet: look again for a short time. Another page:
+        until two readings agree, or QUIET_S. Then one of watch.py's results goes to the task list and, unless it
+        changed, one line to the planner, which decides from this look. Never a second press here (bug 63), and no
+        failure: some presses rightly show nothing."""
+        press = self._press
+        if press is None:
+            return obs
+        t0, reads, before = time.monotonic(), 0, press.mark.look
+        seen = await self._shows(press, obs)
+        while not seen and press.shows and not press.note and not self._limit() \
+                and press.landed not in ("other", "oculiz") and time.monotonic() - t0 < watch_mod.FIRST_S:
+            await self._pause(watch_mod.POLL_S)
+            obs, reads = await self._read_screen(), reads + 1
+            seen = await self._shows(press, obs)
+        while seen and watch_mod.moved_on(before, obs) and time.monotonic() - t0 < watch_mod.QUIET_S \
+                and not self._limit():
+            await self._pause(watch_mod.POLL_S)
+            last, obs, reads = obs, await self._read_screen(), reads + 1
+            if watch_mod.settled(last, obs):
+                break
+        got = watch_mod.result(seen, press.landed, watch_mod.clear_change(press.mark, obs, press.target), press.commits)
+        if not press.shows and got != watch_mod.ELSEWHERE:
+            got = watch_mod.CHANGED
+        self.trace.event("check", result=got, reads=reads, waited_ms=int((time.monotonic() - t0) * 1000),
+                         landed=press.landed, moving=len(press.mark.moving))
+        if got == watch_mod.CHANGED:
+            press.entry.state = tasks_mod.DONE
+            self._unseen_presses.pop(press.key, None)
+            self._drop_press()
+        elif not press.note:
+            press.entry.state = watch_mod.STATES[got]
+            if seen is not None and press.key[0] != CommandKind.KEY.value:  # a screen that can't be read says nothing; a new line in a text shows nothing here, and is made often
+                self._unseen_presses[press.key] = self._unseen_presses.get(press.key, 0) + 1
+            press.note = watch_mod.NOTES[got].format(what=f'"{press.what[:80]}"')
+            self._answers.append(press.note)
+        return obs
+
+    async def _still_the_same(self, key: tuple, what: str) -> None:
+        """Right before the press nothing was seen from is made again: a fresh look. The screen has changed since, so
+        that press did work after all, or something else did: it isn't made, and the planner looks again."""
+        press = self._press
+        if press is None or press.key != key or not press.note:
+            return
+        now = await self._read_screen()
+        if press.mark.shows_change(now, self._picture_changed):
+            self.trace.event("line", ok=False, reason="changed_since", kind="click")
+            press.entry.state = tasks_mod.DONE
+            self._unseen_presses.pop(key, None)
+            self._drop_press()
+            self._tell(f'"{what[:80]}" WAS NOT PRESSED AGAIN: the screen has changed since the first press. Look at what '
+                       "it shows now and go on from that.")
+            raise _Replan()
+
     async def _wait_for_change(self, obs: Observation) -> bool:
         """E6: read the screen every live_poll_s until it changes (True), or the task is stopped, a limit is hit, or
         nothing changes for live_idle_s (False). Reading costs no credits; only a change reaches the planner, and its
@@ -2201,16 +2365,19 @@ class Engine:
             self._record = click_record.ClickRecord(window, self.trace.event).start()
         return self._record
 
-    async def _look(self) -> Observation:
-        t0 = time.monotonic()
-        last = self._obs
+    async def _read_screen(self) -> Observation:
         want = getattr(self.driver, "want_screenshot", None)
         if callable(want):
             try:
                 want()
             except Exception:
                 pass
-        obs = await self.driver.observe()
+        return await self.driver.observe()
+
+    async def _look(self) -> Observation:
+        t0 = time.monotonic()
+        last = self._obs
+        obs = await self._watch(await self._read_screen())
         self._count_look()
         self._obs, self._stale, self._unseen = obs, False, False
         self._planned = obs
@@ -3685,6 +3852,8 @@ class Engine:
                     raise _Finish(self._result(STOPPED, "Stopped."))
         key = self._attempt_key(cmd, ctl)
         tries = self._failed.get(key, (0, ""))
+        if self._unseen_presses.get(key, 0) >= watch_mod.SAME_PRESS:
+            tries = (2, "pressed twice, and nothing on the screen changed")
         on, blocked = self._refused.get(key, (None, ""))
         same = on is not None and tries[0] > 0 and cmd.x is None and tries[1] in refused.SAME_AGAIN \
             and on.same(self._obs, control_names(self._obs))
@@ -3702,6 +3871,8 @@ class Engine:
             self.frames.forget()  # it chooses again with the picture in front of it
             self._miss("repeat_of_failed", planners=tries[1] in refused.SAME_AGAIN)  # not a page still loading
             raise _Replan()
+        if cmd.kind in CLICKS and modes.acts(self.mode):
+            await self._still_the_same(key, what)
         entry = self.tasks.add_command(what, cmd.kind.value, tasks_mod.RUNNING, verdict.rule, target)
         t1 = time.monotonic()
         cmd, gap = asked_send.joined(cmd, self._last_insert)
@@ -3717,7 +3888,8 @@ class Engine:
             await self._into_message_box()
         if gap is not None:
             await self.actor(gap, None, self._obs, True)  # a space between the words and what is pasted after them
-        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) else ""
+        unsent = self._box_text() if asked_send.sends(cmd, ctl) and modes.acts(self.mode) \
+            and not self._new_line(cmd) else ""
         if cmd.kind == CommandKind.KEY and hasattr(self.driver, "key_timing"):
             self.driver.key_timing = None  # bug 12: this key's own parts only (a gate's no never reaches the driver)
         t2 = time.monotonic()
@@ -3725,13 +3897,25 @@ class Engine:
 
         with commits.clearing(self.safety.checked if cmd.kind == CommandKind.KEY else ""):
             record = self._record_click(cmd)
-            if hasattr(self.driver, "weighty"):  # it can't be taken back: never pressed into a window that is behind
+            weighs = hasattr(self.driver, "weighty")  # it can't be taken back: never pressed into a window behind
+            if weighs:
                 self.driver.weighty = bool(confirmed or verdict.action == CONFIRM or lost
                                            or self.safety.commit_of(cmd, ctl, self._obs, self.request))
-            res = await self.actor(cmd, ctl, self._obs, confirmed)
-            self.acted += 1
-            self._driven += 1
-            self.acted_at = time.monotonic()
+            self._marked_at = None
+            second = asyncio.ensure_future(self._second_mark()) if record is not None else None
+            mark = await self._before_enter() if self._is_enter(cmd) and modes.acts(self.mode) \
+                and not self._new_line(cmd) else None
+            try:
+                res = await self.actor(cmd, ctl, self._obs, confirmed)
+                self.acted += 1
+                self._driven += 1
+                self.acted_at = time.monotonic()
+            finally:
+                if weighs:
+                    self.driver.weighty = False  # a card's no never reaches the driver, which clears it itself
+                if second is not None:
+                    mark = self._made_before(second)
+                    second.cancel()
             if record is not None:
                 record.sent()
         if res.ok:
@@ -3778,6 +3962,7 @@ class Engine:
         elif cmd.kind in TEXT_KINDS and res.ok:
             self._text_acts += 1  # text went in (typed, keyed or pasted)
         entry.state = tasks_mod.DONE if res.ok else tasks_mod.FAILED
+        self._pressed_on(cmd, ctl, res, entry, what, key, mark)
         parts = {}
         if cmd.kind == CommandKind.KEY:
             # bug 12: where a key press's time went: the gate and the driver (driver_ms), and the driver's parts

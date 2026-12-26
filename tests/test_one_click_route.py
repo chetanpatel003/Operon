@@ -127,3 +127,72 @@ async def test_the_engine_says_which_press_cant_be_taken_back(name, goal, weight
     await Engine(goal=goal, driver=d, planner=ScriptedPlanner(["click @1\n", 'done "x"\n']), host=RecHost(),
                  actor=DirectActor(d), mode=Mode.DRIVE).run()
     assert seen[:1] == [weighty]
+
+
+def test_a_click_that_wasnt_posted_leaves_no_receipt_not_even_an_earlier_one(monkeypatch):
+    s, _ = _shell(monkeypatch, {"ok": True, "click": {"down": [70, 7]}})
+    assert s.input("click", x=1, y=2, pid=70)  # its receipt isn't fetched
+    monkeypatch.setattr(s, "request", lambda op, **a: {"ok": False, "click": {"posted": False}})
+    with pytest.raises(NotAttempted):
+        s.input("click", x=1, y=2, pid=70)
+    assert s.click_receipt() is None
+
+
+async def _engine(page, replies, actor=None):
+    from backend.companion.engine.loop import Engine
+    from backend.companion.engine.modes import Mode
+    from backend.companion.engine.planner import ScriptedPlanner
+    from tests.engine_fakes import DirectActor, RecHost
+    from tests.test_engine_t1 import allow
+
+    allow(Mode.DRIVE)
+    e = Engine(goal="open the plans", driver=page, planner=ScriptedPlanner(replies), host=RecHost(),
+               actor=actor or DirectActor(page), mode=Mode.DRIVE)
+    await e.run()
+    return e
+
+
+async def test_a_click_that_wasnt_posted_is_no_press_to_watch():
+    from tests.test_act_and_check import Page, Shell as Receipts
+
+    prev = platform.install(Receipts())
+    try:
+        page = Page(None, posted=False)
+        e = await _engine(page, ["click @1\n", 'done "x"\n'])
+    finally:
+        platform.install(prev)
+    assert e._press is None and not [r for r in e.trace.records if r["event"] in ("check", "sent")]
+    assert "off_window" in e.planner.requests[1].history
+
+
+@pytest.mark.parametrize("how", ["raises", "is declined"])
+async def test_the_weight_never_outlives_its_command(how):
+    from backend.companion.autopilot.types import ActResult
+    from tests.test_act_and_check import Page
+
+    page, seen = Page(None, name="Send"), []
+    page.weighty = False
+
+    async def actor(cmd, ctl, obs, confirmed):
+        seen.append(page.weighty)
+        if how == "raises":
+            raise RuntimeError("taken over")
+        return ActResult(ok=False, changed=None, reason="declined", ms=0)  # the driver was never asked
+    try:
+        await _engine(page, ["click @1\n", 'done "x"\n'], actor)
+    except RuntimeError:
+        pass
+    assert seen[0] is True and page.weighty is False
+
+
+async def test_a_window_raised_before_the_press_leaves_the_second_reading_where_it_was(monkeypatch):
+    """sending_at is when the pointer set out; raising the window and pressing again doesn't move it."""
+    from backend.companion.autopilot.desktop.driver import DesktopDriver
+
+    d, s = object.__new__(DesktopDriver), Shell(behind=1)
+    d.scope, d.weighty, d.sending_at = type("S", (), {"window": {"pid": 70, "hwnd": 7}})(), False, 123.0
+    d.signals = type("G", (), {"watching": True})()
+    monkeypatch.setattr(d, "_halted", lambda: "", raising=False)
+    monkeypatch.setattr(d, "_still_away", lambda: False, raising=False)
+    monkeypatch.setattr(escalate, "bring_forward", s.bring)
+    assert await d._press_at(s, 10, 20) == "" and len(s.calls) == 2 and d.sending_at == 123.0

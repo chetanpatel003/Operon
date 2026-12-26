@@ -77,6 +77,7 @@ _SAME_ALL_OVER = {"button", "checkbox", "radio", "link", "menuitem", "listitem",
 # it. (A row, a cell, a tab, a link around a card, a combo box and a page being written can hold others.)
 _HOLDS_NOTHING = {"button", "splitbutton", "checkbox", "radio", "menuitem", "slider", "edit"}
 PAGE_TALL = 200  # a text box this tall is a page (ax.PAGE_MIN_H, uia.PAGE_MIN_H), with links and buttons in it
+PEEK_S = 0.5  # the second reading before a press: it has the ring's time
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -276,6 +277,13 @@ class DesktopDriver:
             self._raws.pop(next(iter(self._raws)))
         return self._looked
 
+    async def peek(self) -> tuple:
+        """The controls of the task's window now, for comparing only (engine/watch.py): no numbers, no picture, and
+        nothing this driver knows is changed. Empty when it can't be read."""
+        w = dict(self.scope.window)
+        raw = await asyncio.to_thread(platform.get().snapshot, w, w.get("rect"), PEEK_S)
+        return tuple(ctl.to_control(c, 0) for c in raw or ())
+
     def _note_dialogs(self, raw: list) -> None:
         """Bug 160: whose the sheets and dialogs on this look are. New ones soon after a step of ours are its result,
         unless the user clicked or typed since that step began. Rows, text and pictures that fill in later are ours too
@@ -426,6 +434,7 @@ class DesktopDriver:
             self.covered = None
             return ActResult(ok=False, reason=errors.NO_SUCH_CONTROL, ms=0)
         chosen, self.chosen_on = getattr(self, "chosen_on", None), None
+        self.sending_at = time.monotonic()  # nothing of this action is on the screen before now (engine/watch.py)
         self._from = next((o for o in (chosen, self._looked) if o is not None and command.ref is not None
                            and o.control(command.ref) is not None), None)
         began, self.whose = self.signals._clock(), ""
@@ -1004,6 +1013,9 @@ class DesktopDriver:
                                                                 or not _same_control(held.info, want)):
                 held = None  # its menu is asked for only on the control that was meant, never in text
             there, why, changed, over = None, errors.NOT_SUPPORTED, False, False
+            # the pointer sets out: what it passes over may change. Set once, also when _press_at raises the window and
+            # presses again: a reading from after this moment is never one from before the press
+            self.sending_at = time.monotonic()
             self.signals.expect(x, y)
             try:
                 there = await self._reach(P, x, y, raw, before, want)
