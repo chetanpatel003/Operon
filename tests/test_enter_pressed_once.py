@@ -6,7 +6,6 @@ import time
 import pytest
 
 from backend.companion import ax, platform
-from backend.companion.autopilot.browser import driver as bdriver
 from backend.companion.autopilot.browser.driver import BrowserDriver
 from backend.companion.autopilot.types import Command, CommandKind
 from tests.test_browser_enter_send import BOX, Page
@@ -34,8 +33,6 @@ class Browser(Page):
 
 @pytest.fixture
 def press(monkeypatch):
-    monkeypatch.setattr(bdriver, "ENTER_CHECK_S", 0.25)
-    monkeypatch.setattr(BrowserDriver._changed_since, "__defaults__", (0.25,))
     prev = []
 
     async def go(p, times=1, key="Enter", answer="confirm"):
@@ -65,19 +62,19 @@ async def test_a_page_that_shows_nothing_yet_gets_one_press(press, says, key):
 async def test_a_press_that_certainly_didnt_run_goes_as_the_key_once(press, says):
     p = Browser(says, lands=False)
     (r,), _ = await press(p)
-    assert (p.by_ax, p.by_key) == (0, 1) and r.ok and r.changed is True
+    assert (p.by_ax, p.by_key) == (0, 1) and r.ok and r.changed is None
 
 
-async def test_a_page_that_changes_is_said_to_have_changed(press):
+async def test_a_page_that_changed_gets_its_next_press_the_same_way(press):
     p = Browser(changes=True)
-    (r,), _ = await press(p)
-    assert (p.by_ax, p.by_key) == (1, 0) and r.changed is True
+    (r, _), _ = await press(p, times=2)
+    assert (p.by_ax, p.by_key) == (2, 0) and r.changed is None  # what the page made of it is engine/watch.py's to say
 
 
 async def test_a_second_press_is_a_new_command_that_asks_again_and_goes_as_the_key(press):
     p = Browser(lands=False)  # Accessibility says it ran, and the page never got it (Amazon, 22 Dec)
     (first, second), cards = await press(p, times=2)
-    assert p.by_key == 1 and second.changed is True
+    assert p.by_key == 1 and second.ok
     assert len(cards) == 2  # the message box asked for each
 
 

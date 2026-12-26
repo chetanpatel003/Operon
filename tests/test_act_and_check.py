@@ -292,3 +292,35 @@ async def test_the_second_reading_changes_nothing_the_driver_knows(monkeypatch):
     d.scope = type("Scope", (), {"window": {"pid": 70, "hwnd": 7, "rect": [0, 0, 9, 9]}})()
     before = dict(d.__dict__)
     assert [(c.name, c.box) for c in await d.peek()] == [("Play", (1.0, 2.0, 3.0, 4.0))] and d.__dict__ == before
+
+
+class Search(Page):
+    """A search box: typing shows its words at once, Enter opens the results `shows_s` later."""
+
+    async def act(self, command):
+        if command.kind == CommandKind.TYPE:
+            self.screens["before"].controls[1] = FakeControl("textbox", "Search", value=command.text)
+            self.screens["before"].controls.append(FakeControl("button", "Clear"))
+            return ActResult(ok=True, changed=True, reason="", ms=1)
+        return await super().act(command)
+
+
+@pytest.mark.parametrize("shows_s", [0.0, 0.9])
+async def test_enter_after_typing_is_judged_by_what_the_enter_did(shows_s):
+    page = Search(shows_s, lands=None)
+    _, p, took = await run(page, 'type @2 "blue shoes"\nkey "Enter"\n', 'done "Searched."\n', goal="search blue shoes")
+    assert [c.name for c in p.requests[1].observation.controls] == ["Plans", "Back"]
+    assert page.presses == 1 and took < shows_s + 1.2  # one wait for the two, and only for as long as the page needs
+
+
+async def test_an_enter_that_shows_nothing_is_not_called_done():
+    page = Search(None, lands=None)
+    _, p, took = await run(page, 'type @2 "blue shoes"\nkey "Enter"\n', 'done "x"\n', goal="search blue shoes")
+    assert UNKNOWN in p.requests[1].history and page.presses == 1 and took < 3.0
+
+
+async def test_lines_typed_one_after_another_are_never_held_back():
+    page = Search(None, lands=None)
+    line = 'type @2 "a line"\nkey "Enter"\n'
+    await run(page, line, line, line, line, 'done "x"\n', goal="write four lines")
+    assert page.presses == 4

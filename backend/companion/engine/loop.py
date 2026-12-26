@@ -100,6 +100,7 @@ LIMIT_LINES = {
 class _Press:
     """A press whose effect is still to be seen (watch.py): the screen it was chosen from, its line in the task list, what
     it was, its key in the lists of what was tried, whose window took it, and what the planner was told ("" so far).
+    `peeked`: the mark is a reading made right before the press, to be compared with readings made the same way.
     `shows`: False where nothing need show (a text box that is given the cursor, a point in a page with no picture)."""
     mark: watch_mod.Mark
     entry: tasks_mod.Entry
@@ -107,6 +108,7 @@ class _Press:
     key: tuple
     landed: Optional[str] = None
     shows: bool = True
+    peeked: bool = False
     note: str = ""
 
 
@@ -2090,11 +2092,37 @@ class Engine:
         if cmd.kind in READ_ONLY_KINDS:
             return
         self._drop_press()
-        if cmd.kind not in CLICKS or not res.ok or res.changed is not None or self._obs is None:
+        enter = self._is_enter(cmd)
+        if not (enter or cmd.kind in CLICKS) or not res.ok or res.changed is not None or self._obs is None:
+            return
+        if enter:
+            self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key, peeked=mark is not None)
             return
         shows = (ctl.role or "").lower() not in _PUTS_CURSOR if ctl is not None else self._obs.image is not None
         self._press = _Press(mark or watch_mod.Mark(self._obs), entry, what, key,
                              self._record.landed if self._record is not None else None, shows)
+
+    @staticmethod
+    def _is_enter(cmd: Command) -> bool:
+        return cmd.kind == CommandKind.KEY and (cmd.key or "").lower() in ("enter", "return")
+
+    async def _before_enter(self) -> Optional[watch_mod.Mark]:
+        """The window right before an Enter: what was typed since the look is no reaction to the Enter. None when this
+        driver can't read it so."""
+        peek = getattr(self.driver, "peek", None)
+        try:
+            got = await peek() if callable(peek) and self._obs is not None else None
+        except Exception:
+            got = None
+        return watch_mod.Mark(dataclasses.replace(self._obs, controls=tuple(got), image=None)) if got else None
+
+    async def _shows(self, press: _Press, obs: Observation) -> Optional[bool]:
+        if press.peeked and not watch_mod.moved_on(press.mark.look, obs):
+            try:
+                obs = dataclasses.replace(obs, controls=tuple(await self.driver.peek()), image=None)
+            except Exception:
+                return None
+        return press.mark.shows_change(obs, self._picture_changed)
 
     def _drop_press(self) -> None:
         if self._press is not None and self._press.note in self._answers:
@@ -2124,12 +2152,12 @@ class Engine:
         if press is None:
             return obs
         t0, reads, before = time.monotonic(), 0, press.mark.look
-        seen = press.mark.shows_change(obs, self._picture_changed)
+        seen = await self._shows(press, obs)
         while seen is False and press.shows and not press.note and not self._limit() \
                 and press.landed not in ("other", "oculiz") and time.monotonic() - t0 < watch_mod.FIRST_S:
             await self._pause(watch_mod.POLL_S)
             obs, reads = await self._read_screen(), reads + 1
-            seen = press.mark.shows_change(obs, self._picture_changed)
+            seen = await self._shows(press, obs)
         while seen and watch_mod.moved_on(before, obs) and time.monotonic() - t0 < watch_mod.QUIET_S \
                 and not self._limit():
             await self._pause(watch_mod.POLL_S)
@@ -2147,7 +2175,8 @@ class Engine:
             self._drop_press()
         elif not press.note:
             press.entry.state = watch_mod.STATES[got]
-            self._unseen_presses[press.key] = self._unseen_presses.get(press.key, 0) + 1
+            if press.key[0] != CommandKind.KEY.value:  # a new line in a text shows nothing here, and is made often
+                self._unseen_presses[press.key] = self._unseen_presses.get(press.key, 0) + 1
             press.note = watch_mod.NOTES[got].format(what=f'"{press.what[:80]}"')
             self._answers.append(press.note)
         return obs
@@ -3846,13 +3875,13 @@ class Engine:
         with commits.clearing(self.safety.checked if cmd.kind == CommandKind.KEY else ""):
             record = self._record_click(cmd)
             second = asyncio.ensure_future(self._second_mark()) if record is not None else None
+            mark = await self._before_enter() if self._is_enter(cmd) and modes.acts(self.mode) else None
             res = await self.actor(cmd, ctl, self._obs, confirmed)
             self.acted += 1
             self._driven += 1
             self.acted_at = time.monotonic()
             if record is not None:
                 record.sent()
-        mark = None
         if second is not None:  # read while the target was shown; one that isn't back by now came too late to be it
             mark = second.result() if second.done() and not second.cancelled() else None
             second.cancel()
