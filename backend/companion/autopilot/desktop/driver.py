@@ -1611,7 +1611,7 @@ class DesktopDriver:
 
     async def typing_in(self) -> Optional[dict]:
         """The box the keyboard is in now, read fresh (bug 86): {name, box (is it a text box), secure, page (its address,
-        in a browser)}, or None when it can't be read or is Oculiz's own. Read only."""
+        in a browser), rect (where it is, when known)}, or None when it can't be read or is Oculiz's own. Read only."""
         try:
             held = await asyncio.to_thread(platform.get().hold_focused)
         except Exception:
@@ -1620,7 +1620,7 @@ class DesktopDriver:
         if not f or "oculiz" in str(f.get("name") or "").lower():
             return None
         return {"name": str(f.get("name") or ""), "box": str(f.get("kind") or "") in ("edit", "combobox", "document"),
-                "secure": bool(f.get("password") or f.get("secure")), "page": ""}
+                "secure": bool(f.get("password") or f.get("secure")), "page": "", "rect": f.get("rect")}
 
     async def _focus_name(self) -> str:
         """The focused field's name ("Prompt", "Type a message"): whether Enter there sends (keys.sends)."""

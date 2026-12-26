@@ -836,6 +836,22 @@ TYPE_ROLES = frozenset({"textbox", "searchbox", "textfield", "text field", "sear
 LABEL_ROLES = frozenset({"button", "text", "statictext", "label", "link", "heading"})
 
 
+def _same_control(a: Control, b: Optional[Control]) -> bool:
+    return b is not None and (a.role, a.name) == (b.role, b.name)
+
+
+def _opened_by(ctl: Control, at: dict) -> bool:
+    """The box the keyboard is in (a driver's typing_in) is the one a click on this button opened: it has the button's
+    words in its name, or it stands where the button stood."""
+    want = set(name_words(ctl.name))
+    if want and want <= set(name_words(at.get("name") or "")):
+        return True
+    if not ctl.box or not at.get("rect"):
+        return False
+    (x, y, w, h), (bx, by, bw, bh) = ctl.box, at["rect"]
+    return bx <= x + w / 2 <= bx + bw and by <= y + h / 2 <= by + bh
+
+
 def field_for(ctl: Control, obs: Optional[Observation]) -> Optional[Control]:
     """Live, 18 Dec (Outlook, new): the planner typed the address into the "To" BUTTON (it opens Add Recipients),
     not the box beside it, and went round that dialog until it was stopped. Typing aimed at a label or a button goes
@@ -1069,6 +1085,8 @@ class Engine:
         self._order_place: Optional[tuple] = None  # the same, for the press being judged
         self._record = None  # the last click's record (click_record.py)
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
+        self._opened_box: Optional[Control] = None  # the box a click on a button opened, with the keyboard in it (bug 187)
+        self._not_box: set[str] = set()  # the buttons the planner was told once are no box, though a click opened something
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._searched: set = set()  # what this task typed into a search box (right_box)
         self._at_point: Optional[str] = None  # what the last step clicked by its point, in the planner's words
@@ -2871,11 +2889,14 @@ class Engine:
         if not parsed.ok:
             raise _Unread(parsed.reason, parsed.detail)
         cmd = on_screen(parsed.command, self._obs, self._seen)
+        self._opened_box = None  # one line's
         if cmd.kind == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
             ctl = self._meant(cmd.ref)
             if ctl is not None and (ctl.role or "").lower() in LABEL_ROLES:
                 box = field_for(ctl, self._planned or self._obs)
-                if box is None:
+                if box is None and _same_control(ctl, self._clicked):
+                    cmd = await self._into_opened(cmd, ctl)
+                elif box is None:
                     self._bad += 1
                     self.trace.event("line", ok=False, reason="type_into_label")
                     self._answers.append(f'@{ctl.ref} IS A {ctl.role.upper()} ("{(ctl.name or "")[:30]}"), NOT A BOX TO '
@@ -2884,8 +2905,9 @@ class Engine:
                         raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
                     self._miss("bad_line")
                     raise _Replan()
-                self.trace.event("type_into_field", label_role=ctl.role, field_role=box.role)
-                cmd = dataclasses.replace(cmd, ref=box.ref)
+                else:
+                    self.trace.event("type_into_field", label_role=ctl.role, field_role=box.role)
+                    cmd = dataclasses.replace(cmd, ref=box.ref)
         k = cmd.kind
         if k == CommandKind.TYPE and cmd.ref is not None and self._obs is not None:
             ctl = self._meant(cmd.ref)
@@ -2931,9 +2953,39 @@ class Engine:
         mark = "THE USER ANSWERED:"
         return [self.goal] + [a[len(mark):] for a in self._answers if a.startswith(mark)]
 
+    async def _into_opened(self, cmd: Command, ctl: Control) -> Command:
+        """The planner typed into the button it had just clicked. Bug 187, live, 27 Dec: that click turned a "Search"
+        button into a box with the cursor in it, which the list of controls never showed. What holds the keyboard now
+        decides, and only a box this click opened: named like the button, or standing where it stood. An open chat's
+        message box is neither. No such box: look again, once without counting it against the planner."""
+        read = getattr(self.driver, "typing_in", None)
+        until = time.monotonic() + (FIND_S if callable(read) else 0)
+        while callable(read) and not self.stopped():
+            at = await read()
+            if at and at["box"] and not at["secure"] and _opened_by(ctl, at):
+                self.trace.event("type_into_opened", role=ctl.role)
+                self._opened_box = Control(ref=0, role="textbox", name=at["name"])
+                return dataclasses.replace(cmd, ref=None)
+            if time.monotonic() >= until:
+                break
+            await asyncio.sleep(FIND_POLL_S)
+        told = fold(ctl.name or "") in self._not_box
+        self._not_box.add(fold(ctl.name or ""))
+        self.trace.event("line", ok=False, reason="no_box_opened")
+        self._answers.append(f'NOT TYPED: @{ctl.ref} "{(ctl.name or "")[:30]}" was clicked, and no box it opened has the '
+                             "cursor. Look at the screen now: type into the box itself, or click in it first.")
+        if told:
+            self._bad += 1
+            if self._bad >= self.limits.max_bad_lines:
+                raise _Finish(self._result(FAILED, "The AI's plan didn't make sense, so I stopped."))
+        self._miss("bad_line", planners=told)
+        raise _Replan()
+
     async def _keyboard_box(self) -> Optional[Control]:
         """The box that typing with no box named goes into. After a click on a point, as the planner called it: the
         keyboard may not have moved there yet. Else read fresh, or off a look nothing was done since."""
+        if self._opened_box is not None:
+            return self._opened_box
         name = self._at_point
         if name is None:
             read = getattr(self.driver, "typing_in", None)
@@ -4229,7 +4281,8 @@ class Engine:
         # "Search or start a new chat" went on the send card as the message), the text box clicked just before
         clicked_box = self._clicked if self._clicked is not None and (self._clicked.role or "").lower() in (
             "textbox", "edit", "textfield", "text field", "searchbox", "search field", "combobox") else None
-        tctl = (ctl or asked_send.cursor_box(self._obs) or clicked_box) if cmd.kind == CommandKind.TYPE else None
+        opened, self._opened_box = self._opened_box, None
+        tctl = (ctl or opened or asked_send.cursor_box(self._obs) or clicked_box) if cmd.kind == CommandKind.TYPE else None
         self._typed = asked_send.Typed(cmd.text, tctl) if tctl is not None else None
         if cmd.kind == CommandKind.TYPE and res.ok and (asked_send._SEARCH.match(self._at_point or "")
                                                         or self._typed is not None and self._typed.search):
