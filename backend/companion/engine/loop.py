@@ -32,7 +32,7 @@ from ..platform.office_live import SCREEN_ONLY
 from ..autopilot.tiers import click_verb
 from ..autopilot.types import ActResult, Command, CommandKind, Control, DRIVER_KINDS, INK_KINDS, Lane, Observation
 from . import approvals as approvals_mod, learned as learned_mod, verify as verify_mod
-from . import alike, asked_send, clip, closing, open_doc, orders, refind, surface as surface_mod
+from . import alike, asked_send, click_record, clip, closing, open_doc, orders, refind, surface as surface_mod
 from .open_doc import watches
 from . import instant as instant_mod, modes, quick as quick_mod, refused, right_box, routines as routines_mod
 from . import tasks as tasks_mod
@@ -1040,6 +1040,7 @@ class Engine:
         self._committed: set = set()  # commits pressed in this task (approvals.key_of): a second press says so
         self._order_went: Optional[tuple] = None  # where Enter last went on the user's yes to an order (orders.place)
         self._order_place: Optional[tuple] = None  # the same, for the press being judged
+        self._record = None  # the last click's record (click_record.py)
         self._address_key = False  # the last step was a key that puts the cursor in the address bar (clip.py)
         self._clicked: Optional[Control] = None  # the control the last step clicked (clip.py: its box, its address)
         self._searched: set = set()  # what this task typed into a search box (right_box)
@@ -2191,8 +2192,19 @@ class Engine:
         self.trace.event("look", n=self.looks, controls=0, picture=False, ms=0, light=True)
         return obs
 
+    def _record_click(self, cmd: Command):
+        """The record of what becomes of this click (click_record.py); None for anything else, or in a dry run."""
+        if self._record is not None:
+            self._record.end()
+            self._record = None
+        if cmd.kind in CLICKS and modes.acts(self.mode):
+            window = getattr(getattr(self.driver, "scope", None), "window", None) or {}
+            self._record = click_record.ClickRecord(window, self.trace.event).start()
+        return self._record
+
     async def _look(self) -> Observation:
         t0 = time.monotonic()
+        last = self._obs
         want = getattr(self.driver, "want_screenshot", None)
         if callable(want):
             try:
@@ -2232,6 +2244,7 @@ class Engine:
         blank = (getattr(self.driver, "blank", None) or {}) if not obs.controls else {}
         ours = obs.image is not None and getattr(self.driver, "shot_drawn_on", False)  # bug 151
         self.trace.event("look", n=self.looks, controls=len(obs.controls), picture=obs.image is not None,
+                         **({"same": self._signature(obs) == self._signature(last)} if last is not None else {}),
                          **({"own_drawings": True} if ours else {}),
                          **({"blank": blank.get("why"), "full_screen": blank.get("full_screen")} if blank else {}),
                          ms=int((time.monotonic() - t0) * 1000))
@@ -3712,10 +3725,13 @@ class Engine:
         from .. import commits
 
         with commits.clearing(self.safety.checked if cmd.kind == CommandKind.KEY else ""):
+            record = self._record_click(cmd)
             res = await self.actor(cmd, ctl, self._obs, confirmed)
             self.acted += 1
             self._driven += 1
             self.acted_at = time.monotonic()
+            if record is not None:
+                record.sent()
         if res.ok:
             self._worked += 1
             self._handed_in_row = 0

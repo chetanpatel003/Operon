@@ -333,6 +333,8 @@ class Platform(Protocol):
     # there, whatever is over it; it acts only on this very element (the Mac).
     def perform(self, element: dict, action: str, value: str | None = None) -> bool: ...
     def input(self, kind: str, **args) -> bool: ...
+    def click_receipt(self) -> dict | None: ...               # the shell's word on the last click, once; None: none
+    def windows_of(self, pid: int) -> dict | None: ...        # the app's windows on the screen: number -> title
     def watch(self, kinds, callback: Callable[[dict], None]) -> Callable[[], None]: ...
     def capture(self, display: Monitor) -> Shot | None: ...
     def capture_area(self, rect): ...                          # a PIL picture of a small area, for a look at one spot
@@ -427,6 +429,12 @@ class NoPlatform:
 
     def to_overlay(self, ev: dict) -> dict:
         return ev
+
+    def click_receipt(self) -> dict | None:
+        return None
+
+    def windows_of(self, pid) -> dict | None:
+        return None
 
     def input(self, kind, **args) -> bool:
         if kind == "clipboard":

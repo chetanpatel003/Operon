@@ -755,6 +755,10 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   - the planner's first-word limit is 15 s (`brain.ENGINE_FIRST_TOKEN_S`).
 - **Trace** (`trace.py`): `<data dir>/logs/engine/<task>.jsonl`, 0600, kept 7 days. It never holds typed values,
   words or frames.
+  - Each click also has `sent` (whose window macOS took the press to, who had the keyboard before and after, whether the
+    overlay let clicks through) and `reaction` (when the window's title or the app's windows first changed, and went
+    quiet): `click_record.py`, codes and numbers only. The shell gives them from a second, listen-only tap
+    (`companion_mac.rs`, `Receipt`); on Windows there are none yet. A `look` has `same`: nothing differs from the last.
 - **Doctor** (`doctor.py`): `oculiz-backend --doctor`, or Settings → Engine → Check
   (`GET /api/companion/engine/doctor`). Read-only, with no model call.
 - **Spoken (E1):** every engine line goes through `loop._say` (caption, voice settings, mute).
