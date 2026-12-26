@@ -5,7 +5,8 @@
     elsewhere  macOS took the press to another window than the task's, and the task's shows nothing clear (another
                address or title, or a change at the target): it may have done something there, so it is never called
                unsent. A press that sends, submits, orders or pays is never "changed" then, whatever the page shows
-    unknown    nothing changed, and nothing says where the press went (no receipt: an older shell, Windows)
+    unknown    nothing changed, and nothing says where the press went (no receipt: an older shell, Windows); or the
+               screen can't be read
 
 `Mark` is the screen a press was chosen from. A second reading just before the press (the ring's time) shows what moves
 by itself, a clock or a carousel: those places are left out of the comparison. Pure: no reading, no waiting."""
@@ -118,5 +119,5 @@ def result(seen: Optional[bool], landed: Optional[str], clear: bool = False, com
     if seen:
         return CHANGED
     if seen is None:
-        return CHANGED  # a screen that can't be read says nothing against it: as before
+        return UNKNOWN  # the screen couldn't be read
     return SILENT if landed in ("task", "task_app") else UNKNOWN

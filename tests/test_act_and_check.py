@@ -65,6 +65,7 @@ class Page(FakeDriver):
             self.calls.append(("act", command))
             self.presses += 1
             await asyncio.sleep(0.01)  # the target is shown: time for the second reading
+            self.sending_at = time.monotonic()
             Shell.sent = self.posted and self.lands
             if self.posted and self.lands in ("task", None):
                 self.pressed_at = time.monotonic()
@@ -296,10 +297,14 @@ async def test_the_second_reading_changes_nothing_the_driver_knows(monkeypatch):
 
 class Search(Page):
     """A search box: typing shows its words at once, Enter opens the results `shows_s` later."""
+    box = "Search"
+
+    def _controls(self, n):
+        return [c if c.role != "textbox" else FakeControl("textbox", self.box) for c in super()._controls(n)]
 
     async def act(self, command):
         if command.kind == CommandKind.TYPE:
-            self.screens["before"].controls[1] = FakeControl("textbox", "Search", value=command.text)
+            self.screens["before"].controls[1] = FakeControl("textbox", self.box, value=command.text)
             self.screens["before"].controls.append(FakeControl("button", "Clear"))
             return ActResult(ok=True, changed=True, reason="", ms=1)
         return await super().act(command)
@@ -355,3 +360,145 @@ async def test_a_send_that_landed_elsewhere_is_never_done_whatever_the_page_show
     page.act = act
     _, p, _ = await run(page, click(page), 'done "x"\n', goal="send the message")
     assert UNKNOWN in p.requests[1].history and "[done]" not in p.requests[1].history
+
+
+@pytest.mark.parametrize("slow_s", [0.3, 5.0], ids=["back after the press", "never back"])
+async def test_a_second_reading_that_comes_after_the_press_is_not_used(slow_s):
+    """It would show the press's own doing as moving by itself, and a click that worked would be called silent."""
+    page = Page(None)
+    quick = page.peek
+
+    async def slow():
+        await asyncio.sleep(slow_s)
+        return tuple(dataclasses.replace(c, name="Close plans") if c.role == "link" else c for c in await quick())
+    page.peek = slow
+    real_act, real_look = page.act, page.observe
+
+    async def act(command):
+        r = await real_act(command)
+        await asyncio.sleep(0.4)  # the driver is still busy when that reading comes back
+        return r
+
+    async def observe():
+        obs = await real_look()
+        return dataclasses.replace(obs, controls=tuple(
+            dataclasses.replace(c, name="Close plans") if c.role == "link" else c for c in obs.controls)) \
+            if page.presses else obs
+    page.act, page.observe = act, observe
+    e, p, _ = await run(page, click(page), 'done "Open."\n')
+    assert '"Open plans" [done]' in p.requests[1].history
+    assert next(r for r in e.trace.records if r["event"] == "check")["moving"] == 0
+    assert not [t for t in asyncio.all_tasks() if "_second_mark" in repr(t)]
+
+
+async def test_an_action_that_is_cut_short_leaves_no_reading_behind():
+    page, seen = Page(None), []
+
+    async def slow():
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            seen.append("let go")
+            raise
+
+    async def act(command):
+        await asyncio.sleep(0.05)
+        raise RuntimeError("taken over")
+    page.peek, page.act = slow, act
+    await run(page, click(page))
+    await asyncio.sleep(0.01)
+    assert seen == ["let go"]
+
+
+async def test_a_screen_that_cant_be_read_is_unknown_and_never_held_against_the_press():
+    page = Page(None)
+    real = page.observe
+
+    async def blind():
+        obs = await real()
+        return dataclasses.replace(obs, controls=()) if page.presses else obs
+    page.observe = blind
+    e, p, _ = await run(page, click(page), 'done "x"\n')
+    assert UNKNOWN in p.requests[1].history and "[done]" not in p.requests[1].history and not e._unseen_presses
+
+
+async def test_a_screen_that_can_be_read_again_in_time_is_judged_by_it():
+    page = Page(0.0)
+    real, n = page.observe, []
+
+    async def blind():
+        obs = await real()
+        if page.presses and len(n) < 2:
+            n.append(1)
+            return dataclasses.replace(obs, controls=(), title="Home", where="https://shop.example/")
+        return obs
+    page.observe = blind
+    _, p, _ = await run(page, click(page), 'done "Open."\n')
+    assert '"Open plans" [done]' in p.requests[1].history
+
+
+async def test_an_enter_that_is_only_a_new_line_is_neither_read_for_nor_waited_on(monkeypatch):
+    monkeypatch.setattr(Search, "box", "Message body")
+    page, reads = Search(None, lands=None), []
+
+    async def peek():
+        reads.append(1)
+        return ()
+    async def typing_in():
+        return {"box": True, "secure": False, "name": "Message body", "page": ""}
+    page.peek, page.typing_in = peek, typing_in
+    _, _, took = await run(page, 'type @2 "a line"\nkey "Enter"\n' * 3, 'done "x"\n', goal="write three lines")
+    assert page.presses == 3 and not reads and took < 1.0
+
+
+async def test_a_repeat_hits_the_same_control_when_the_page_lists_it_in_another_order(monkeypatch):
+    """The real browser driver. Two buttons of one name: their numbers go by their turn in the list. The fresh look before
+    a repeat may list them the other way round with nothing on the page moved; the repeat still goes to the first one."""
+    from tests.test_uix_own_browser import FakeBrowser, _driver
+
+    class Rows(FakeBrowser):
+        def __init__(self):
+            super().__init__()
+            self.controls = [{"kind": "text", "name": "Asha", "rect": [100, 200, 60, 24], "state": []},
+                             {"kind": "button", "name": "Open", "rect": [300, 200, 60, 24], "state": []},
+                             {"kind": "text", "name": "Ravi", "rect": [100, 300, 60, 24], "state": []},
+                             {"kind": "button", "name": "Open", "rect": [300, 300, 60, 24], "state": []}]
+            self.at, self.last = [], (0, 0)
+
+        def element_at(self, px, py, full=False):
+            for c in self.controls:
+                x, y, w, h = c["rect"]
+                if x <= px <= x + w and y <= py <= y + h:
+                    return dict(c, pid=70)
+            return {"kind": "page", "name": "", "rect": [0, 100, 1000, 700], "pid": 70}
+
+        def input(self, kind, **a):
+            if kind == "click" or a.get("what") == "click":
+                self.at.append((a["x"], a["y"]))
+                self.controls[1:2], self.controls[3:4] = self.controls[3:4], self.controls[1:2]
+            return super().input(kind, **a)
+
+    p = Rows()
+    prev = platform.install(p)
+    try:
+        d = _driver()
+        look = await d.observe()
+        ref = next(c.ref for c in look.controls if c.name == "Open" and c.box[1] == 200)
+        allow(Mode.DRIVE)
+        plan = ScriptedPlanner([f"click @{ref}\n", "x", 'done "x"\n'])
+
+        class Same(ScriptedPlanner):
+            async def stream(self, request):  # it asks for the very control it asked for first, by today's number
+                if len(self.requests) == 1:
+                    now = next(c.ref for c in request.observation.controls if c.name == "Open" and c.box[1] == 200)
+                    self.replies = [self.replies[0], f"click @{now}\n", self.replies[2]]
+                    p.controls[1:2], p.controls[3:4] = p.controls[3:4], p.controls[1:2]  # before the fresh look
+                async for part in super().stream(request):
+                    yield part
+        plan = Same(list(plan.replies))
+        await Engine(goal="open Asha's row", driver=d, planner=plan, host=RecHost(), actor=DirectActor(d),
+                     mode=Mode.DRIVE).run()
+        await d.close()
+    finally:
+        platform.install(prev)
+    assert [y for _, y in p.at] == [212, 212], p.at

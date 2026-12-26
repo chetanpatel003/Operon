@@ -433,6 +433,7 @@ class DesktopDriver:
             self.covered = None
             return ActResult(ok=False, reason=errors.NO_SUCH_CONTROL, ms=0)
         chosen, self.chosen_on = getattr(self, "chosen_on", None), None
+        self.sending_at = time.monotonic()  # nothing of this action is on the screen before now (engine/watch.py)
         self._from = next((o for o in (chosen, self._looked) if o is not None and command.ref is not None
                            and o.control(command.ref) is not None), None)
         began, self.whose = self.signals._clock(), ""
@@ -976,6 +977,7 @@ class DesktopDriver:
                                                                 or not _same_control(held.info, want)):
                 held = None  # its menu is asked for only on the control that was meant, never in text
             there, ok, changed, over = None, False, False, False
+            self.sending_at = time.monotonic()  # the pointer sets out: what it passes over may change
             self.signals.expect(x, y)
             try:
                 there = await self._reach(P, x, y, raw, before, want)
