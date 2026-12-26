@@ -1075,6 +1075,7 @@ class Engine:
         self._unread = ""  # this reply's last command that couldn't be, and why (for the planner)
         self._covered: Optional[tuple] = None  # (the window in the way, the first look whose planner was told of it)
         self._unseen = False  # an action since the last look whose effect nothing confirmed
+        self._not_yet = 0  # dones of this task that check answered "not yet" (bug 13)
         self._answers: list[str] = []
         self.last_task = last_task  # E3: {"goal", "steps"} of the last finished task, for `routine save`
         self.last_exchange = last_exchange  # {"words", "reply"}: what "it" or "that" in a follow-up may mean
@@ -4117,7 +4118,11 @@ class Engine:
             self.trace.event("quick", question="step_done", answer=ans.value, by=ans.source, ms=ans.ms)
             if ans.source == "model" and ans.value is False and not self._limit():
                 self._answers.append("CHECK: the screen does not show the goal done yet.")
-                self._miss("not_done")
+                # Bug 13: the first one says only that nobody has seen the result, and it is wrong more often than not
+                # (in the logs the stronger planner it brought in, 2 s slower to its first word, did nothing in 14 of
+                # its 24 rounds): the everyday planner looks again. Another one in the task counts.
+                self._not_yet += 1
+                self._miss("not_done", planners=self._not_yet > 1)
                 raise _Replan()
         self.tasks.add_command("Finish", "done", tasks_mod.DONE)
         self._learn()
