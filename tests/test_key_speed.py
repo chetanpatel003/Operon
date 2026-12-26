@@ -119,7 +119,7 @@ async def test_with_no_quick_read_the_whole_page_is_read_once_not_twice(world, k
 
 
 async def test_enter_reads_the_page_once_before_the_key(world):
-    """Enter's own check that the page changed polls afterwards (by design); before the key: one read, not two."""
+    """One read before the key, not two, and none after it: what the page made of it is engine/watch.py's to say."""
     p = world(quick=IN_PAGE)
     p.confirm_focused = lambda pid, cancel=False: "unsupported"
     seen = []
@@ -132,8 +132,9 @@ async def test_enter_reads_the_page_once_before_the_key(world):
 
     p.input = input_
     d, r = await _browser_key(p, "Enter")
-    assert r.ok and r.changed is True
+    assert r.ok and r.changed is None
     assert seen == [(1, 0)] and p.calls["show_window"] == 0
+    assert (p.calls["browser_focus"], p.calls["browser_page"]) == (1, 0)
 
 
 # -- the browser: behind, or the shell says not yet ---------------------------------------------------------------------

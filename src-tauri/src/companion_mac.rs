@@ -815,17 +815,8 @@ impl Receipt {
 }
 
 pub fn click_at(x: i32, y: i32) {
-    let mut receipt = Receipt::begin(hush_overlay());
-    let p = CGPoint { x: x as f64, y: y as f64 };
-    unsafe {
-        post_tagged(CGEventCreateMouseEvent(std::ptr::null(), 5, p, 0)); // move there first
-        std::thread::sleep(Duration::from_millis(20));
-        receipt.pressing();
-        post_tagged(CGEventCreateMouseEvent(std::ptr::null(), kCGEventLeftMouseDown, p, 0));
-        std::thread::sleep(Duration::from_millis(30));
-        post_tagged(CGEventCreateMouseEvent(std::ptr::null(), kCGEventLeftMouseUp, p, 0));
-    }
-    receipt.finish("click");
+    use crate::shell_socket::{Button, Mods, PointerInput};
+    pointer(&PointerInput::Click { x, y, button: Button::Left, count: 1, mods: Mods::default() });
 }
 
 const kCGEventRightMouseUp: u32 = 4;

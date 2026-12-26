@@ -288,6 +288,13 @@ async def test_any_other_refusal_is_told_as_before(results, replies):
 
 async def test_plus_three_times_and_a_press_that_did_nothing_are_pressed_again():
     e, d = run_([OK, OK, OK], ["click @2\nclick @2\nclick @2\n", 'done "ok"\n'], goal="add three")
+    real, n = d.act, []
+
+    async def act(cmd):  # the count on the screen goes up with each press
+        n.append(1)
+        d.screens["call"].controls[2:] = [FakeControl("text", f"Quantity {len(n)}")]
+        return await real(cmd)
+    d.act = act
     await e.run()
     assert len([c for c in d.calls if c[0] == "act"]) == 3
     nothing = ActResult(ok=True, changed=False, reason="", ms=1)

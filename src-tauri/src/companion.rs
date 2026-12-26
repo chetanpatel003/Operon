@@ -571,25 +571,8 @@ struct MouseInputEvent {
 /// for the user (they asked, by pressing the button). Marked as Oculiz's own
 /// input so the click isn't mistaken for theirs.
 pub fn click_at(x: i32, y: i32) {
-    #[link(name = "user32")]
-    extern "system" {
-        fn SetCursorPos(x: i32, y: i32) -> i32;
-    }
-    const INPUT_MOUSE: u32 = 0;
-    const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
-    const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
-    unsafe {
-        SetCursorPos(x, y);
-        std::thread::sleep(Duration::from_millis(40));
-        for flags in [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
-            let ev = MouseInputEvent {
-                kind: INPUT_MOUSE,
-                mi: MouseInputData { dx: 0, dy: 0, mouse_data: 0, flags, time: 0, extra_info: OCULIZ_INJECTED },
-            };
-            SendInput(1, &ev as *const MouseInputEvent as *const Input, std::mem::size_of::<MouseInputEvent>() as i32);
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
+    use crate::shell_socket::{Button, Mods, PointerInput};
+    pointer(&PointerInput::Click { x, y, button: Button::Left, count: 1, mods: Mods::default() });
 }
 
 fn send_mouse(flags: u32, mouse_data: u32) {

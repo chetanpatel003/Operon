@@ -36,12 +36,17 @@ def _whose(at, own: int, pid: int, hwnd: int) -> Optional[str]:
     except (TypeError, ValueError, IndexError):
         return None
     if not p:
-        return None
+        return "nobody"  # the event was seen, with no app named for it (None: no such event was seen)
     if own and p == own:
         return "oculiz"
     if pid and p == pid:
         return "task" if hwnd and w == hwnd else "task_app"
     return "other"
+
+
+def landed(told: dict) -> Optional[str]:
+    """Whose window took the press: by its down, else (live, 27 Dec: a first click's down named nobody) by its up."""
+    return next((told[k] for k in ("down", "up") if told.get(k) not in (None, "nobody")), None)
 
 
 def codes(receipt: dict, window: dict) -> dict:
@@ -73,6 +78,7 @@ class ClickRecord:
         self._screen = platform.get()  # the one the click goes to, whatever is asked for later (bug 164)
         self._over, self._lock = threading.Event(), threading.Lock()
         self._pressed: Optional[float] = None
+        self.landed: Optional[str] = None  # whose window took the press; None: not known (watch.py)
         self._seen: list = []  # (when, titles by window) each time it differs from the one before
         self._thread: Optional[threading.Thread] = None
 
@@ -89,10 +95,18 @@ class ClickRecord:
             self._over.set()  # no click was sent
             return
         try:
-            self._event("sent", **codes(got, self._window))
+            told = codes(got, self._window)
+            self.landed = landed(told)
+            self._event("sent", **told)
         except Exception:
             log.exception("a click's record couldn't be written")
         self._pressed = float(got.get("at") or time.monotonic())
+
+    @property
+    def signed(self) -> bool:
+        """The window's title or the app's windows changed after the press, and weren't changing before it."""
+        at, seen = self._pressed, list(self._seen)
+        return at is not None and len(seen) > 1 and seen[-1][0] > at and sum(t <= at for t, _ in seen) == 1
 
     def end(self) -> None:
         """The next action begins, or the task is over."""
@@ -131,6 +145,9 @@ class ClickRecord:
         was = [s for s in self._seen if s[0] <= at]
         changes = [(t, wins, self._seen[i][1]) for i, (t, wins) in enumerate(self._seen[1:]) if t > at]
         out: dict = {"before": len(was) > 1, "changes": len(changes), "watched_ms": int((now - at) * 1000)}
+        if len(was) > 1:  # what changed last before the press: its own page, or Oculiz's pointer on the target
+            out.update(before_ms=int((at - was[-1][0]) * 1000),
+                       before_kind="windows" if was[-1][1].keys() != was[-2][1].keys() else "title")
         if changes:
             t, wins, last = changes[0]
             out.update(first_ms=int((t - at) * 1000), kind="windows" if wins.keys() != last.keys() else "title",

@@ -77,6 +77,7 @@ _SAME_ALL_OVER = {"button", "checkbox", "radio", "link", "menuitem", "listitem",
 # it. (A row, a cell, a tab, a link around a card, a combo box and a page being written can hold others.)
 _HOLDS_NOTHING = {"button", "splitbutton", "checkbox", "radio", "menuitem", "slider", "edit"}
 PAGE_TALL = 200  # a text box this tall is a page (ax.PAGE_MIN_H, uia.PAGE_MIN_H), with links and buttons in it
+PEEK_S = 0.5  # the second reading before a press: it has the ring's time
 POINTER_SETTLE_S = 0.15  # a real click: the pointer is there this long before what is under it is checked again
 HOLDS_WAIT_S = 0.6  # how long typed words may take to show in the box's value
 TYPE_FOCUS_S = 0.12  # Drive: after clicking into a box, before typing (the app moves its cursor there)
@@ -150,6 +151,7 @@ class DesktopDriver:
         self.whose = ""  # what sensitive.py found at the point a step was refused at (sign_in, code, ..., dialog)
         self._pressed: Optional[dict] = None  # the last click that went through: its window, its place, how (bug 40)
         self._again: Optional[dict] = None    # the same, while the command being run is that press once more
+        self.weighty = False  # the next command sends, submits, pays, deletes or had a card (the engine's loop sets it)
         self.chosen_on: Optional[Observation] = None  # the look the next command was chosen on (GateActor sets it)
         self._from: Optional[Observation] = None      # the same, for the command being run (_now_is)
         self._raws: dict = {}                 # the last looks' controls, by the look's time (Observation.ts)
@@ -274,6 +276,13 @@ class DesktopDriver:
         while len(self._raws) > LOOKS_KEPT:
             self._raws.pop(next(iter(self._raws)))
         return self._looked
+
+    async def peek(self) -> tuple:
+        """The controls of the task's window now, for comparing only (engine/watch.py): no numbers, no picture, and
+        nothing this driver knows is changed. Empty when it can't be read."""
+        w = dict(self.scope.window)
+        raw = await asyncio.to_thread(platform.get().snapshot, w, w.get("rect"), PEEK_S)
+        return tuple(ctl.to_control(c, 0) for c in raw or ())
 
     def _note_dialogs(self, raw: list) -> None:
         """Bug 160: whose the sheets and dialogs on this look are. New ones soon after a step of ours are its result,
@@ -425,10 +434,14 @@ class DesktopDriver:
             self.covered = None
             return ActResult(ok=False, reason=errors.NO_SUCH_CONTROL, ms=0)
         chosen, self.chosen_on = getattr(self, "chosen_on", None), None
+        self.sending_at = time.monotonic()  # nothing of this action is on the screen before now (engine/watch.py)
         self._from = next((o for o in (chosen, self._looked) if o is not None and command.ref is not None
                            and o.control(command.ref) is not None), None)
         began, self.whose = self.signals._clock(), ""
-        r = await self._act(command)
+        try:
+            r = await self._act(command)
+        finally:
+            self.weighty = False
         if r.ok or r.reason == errors.NOTHING_CHANGED:
             self._stepped = (began, self.signals._clock())
         self._again = None
@@ -935,17 +948,49 @@ class DesktopDriver:
             self.at_point = ""
         return done(bool(did), changed=None, reason="" if did else errors.OFF_WINDOW)
 
+    async def _press_at(self, P, x: float, y: float) -> str:
+        """The plain click: "" when it was sent, else why not. The shell looks which app is in front right before it:
+        with another one's nothing is pressed. When the user went there it is theirs, and nothing is raised over it
+        (bug 114). A window that came by itself: the task's comes forward and the press is sent, once. When that can't
+        be told, or the window won't come, a click goes only where the task's window is still the one at the point, and
+        one that can't be taken back (`weighty`) isn't sent. Any other no may have pressed: never sent again."""
+        from ...platform.base import NotAttempted
+
+        pid = int(self.scope.window.get("pid") or 0)
+
+        async def press(**kw) -> str:
+            return "" if await asyncio.to_thread(P.input, "click", x=x, y=y, **kw) else errors.NOT_SUPPORTED
+
+        try:
+            return await press(pid=pid)
+        except NotAttempted:
+            pass
+        if self._halted():
+            return self._halted()
+        if await asyncio.to_thread(self._still_away):
+            self.signals.pause("window")
+            return errors.PAUSED
+        if self.signals.watching and await asyncio.to_thread(
+                escalate.bring_forward, P, self.scope, lambda: self._front_is_this_app(pid)):
+            try:
+                return self._halted() or await press(pid=pid)
+            except NotAttempted:
+                pass
+        if self.weighty or await asyncio.to_thread(escalate.on_top, P, self.scope, x, y) is not True:
+            return errors.OFF_WINDOW
+        return self._halted() or await press()
+
     def _sender_click(self, done, x: float, y: float):
         """H0's plain click (the shell's click op), as Oculiz's own input: the pointer watch expects it."""
         async def send() -> ActResult:
             self.signals.expect(x, y)
             try:
-                ok = await asyncio.to_thread(platform.get().input, "click", x=x, y=y)
+                why = await self._press_at(platform.get(), x, y)
             except Exception:
-                ok = False
+                why = errors.NOT_SUPPORTED
             finally:
                 self.signals.done_acting()
-            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+            return done(not why, changed=None, reason=why)
 
         return send
 
@@ -967,7 +1012,10 @@ class DesktopDriver:
             if how is not None and held is not None and (as_seen is not None or held.info.get("kind") == "edit"
                                                                 or not _same_control(held.info, want)):
                 held = None  # its menu is asked for only on the control that was meant, never in text
-            there, ok, changed, over = None, False, False, False
+            there, why, changed, over = None, errors.NOT_SUPPORTED, False, False
+            # the pointer sets out: what it passes over may change. Set once, also when _press_at raises the window and
+            # presses again: a reading from after this moment is never one from before the press
+            self.sending_at = time.monotonic()
             self.signals.expect(x, y)
             try:
                 there = await self._reach(P, x, y, raw, before, want)
@@ -978,13 +1026,13 @@ class DesktopDriver:
                     if there != (x, y):
                         self.signals.click_at(px, py)
                     if how is None:
-                        ok = await asyncio.to_thread(P.input, "click", x=px, y=py)
-                    else:
-                        ok = await asyncio.to_thread(P.input, "pointer", what="click", x=px, y=py, button=how.button,
-                                                     count=how.count, mods=list(how.mods),
-                                                     pid=int(self.scope.window.get("pid") or 0))
+                        why = await self._press_at(P, px, py)
+                    elif await asyncio.to_thread(P.input, "pointer", what="click", x=px, y=py, button=how.button,
+                                                 count=how.count, mods=list(how.mods),
+                                                 pid=int(self.scope.window.get("pid") or 0)):
+                        why = ""
             except Exception:
-                ok = False
+                why = errors.NOT_SUPPORTED
             finally:
                 self.signals.done_acting()
             if not there:
@@ -995,7 +1043,7 @@ class DesktopDriver:
                 return done(False, reason=errors.NO_SUCH_CONTROL)  # this press closed its window the first time (bug 40)
             if changed:
                 return done(False, reason=SCREEN_CHANGED)
-            return done(bool(ok), changed=None, reason="" if ok else errors.NOT_SUPPORTED)
+            return done(not why, changed=None, reason=why)
 
         return send
 

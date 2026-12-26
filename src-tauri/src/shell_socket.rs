@@ -8,7 +8,8 @@
 //!
 //!   {"id": 1, "op": "ping"}                 -> {"id": 1, "ok": true}
 //!   {"id": 2, "op": "click", "x": .., "y": ..} -> {"id": 2, "ok": true}, on macOS with "click": what became of it
-//!       (window numbers, process ids and yes or no only: companion_mac.rs `receipt`)
+//!       (window numbers, process ids and yes or no only: companion_mac.rs `receipt`). With "pid": only while that
+//!       app is in front, else {"ok": false, "click": {"posted": false}} and nothing is pressed
 //!   {"id": 3, "op": "watch"}                -> {"id": 3, "ok": true}, then events
 //!   {"id": 4, "op": "key", "key": "space"}  -> one key: space, return or tab only (phase 5)
 //!   {"id": 5, "op": "type", "text": ".."}   -> types text into the focused field (at most TYPE_MAX chars)
@@ -224,6 +225,11 @@ fn mods_of(req: &Value) -> Option<Mods> {
         }
     }
     Some(m)
+}
+
+/// A click's receipt when nothing was pressed: another app than the one it names was in front.
+pub fn not_posted() -> Value {
+    json!({ "posted": false })
 }
 
 /// {"op": "pointer", "what": "click" | "drag" | "move" | "scroll", "pid": .., ...} -> (pid, input). Anything out of

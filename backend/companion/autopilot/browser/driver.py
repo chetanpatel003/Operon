@@ -86,7 +86,6 @@ SETTLE_MAX_S = 3.0
 # tabs. A change this soon after our own action is the page loading; the user's own tab switch still pauses after it.
 ACT_GRACE_S = 8.0
 FOCUS_OUTSIDE = "focus_outside_page"  # the address bar or a toolbar has the keyboard, not the page
-ENTER_CHECK_S = 1.5  # how long an Enter has to change the page (its address or title) before it counts as unseen
 _UNREAD = object()   # no read of the page's focus yet in this key press (bug 12)
 # Bug 12: how old this key press's read of the page's focus may be when it is used again. The rules and the send are
 # milliseconds apart; a card in between (the user's answer takes longer) means a fresh read.
@@ -109,6 +108,7 @@ class BrowserDriver(DesktopDriver):
         self._acted_at = -1e9                # when our last action was (ACT_GRACE_S)
         self._away = False
         self.away_why: Optional[dict] = None  # what set _away, for the trace: {why, front, ours} (codes and window ids)
+        self._confirmed_on: Optional[tuple] = None  # the page (address, title) an Enter by Accessibility was made on
         self._confirm_unseen = False  # an Enter by Accessibility showed no change: later ones go as the key
         self._carried_at = -1e9              # what the user did before "Carry on" is settled
         self.blank: Optional[dict] = None    # why the last look listed nothing, for the trace: {why, full_screen}
@@ -482,40 +482,28 @@ class BrowserDriver(DesktopDriver):
         title = str((platform.get().windows().front or {}).get("title") or "") if self._front_is_mine() else ""
         return str(page.get("url") or ""), title
 
-    async def _changed_since(self, before: tuple, wait_s: float = ENTER_CHECK_S) -> bool:
-        waited = 0.0
-        while waited < wait_s:
-            await asyncio.sleep(0.25)
-            waited += 0.25
-            if await asyncio.to_thread(self._page_mark) != before:
-                return True
-        return False
-
     async def _enter(self, done, key: str) -> ActResult:
         """Enter (or Escape): first by Accessibility on the focused field itself (AXConfirm, AXCancel), which no other
-        window or panel can take; if it isn't there, the key, to the browser's own process. Then: did the page change
-        (its address or title)? Live, 22 Dec: four Enters "ok" and Amazon never searched.
+        window or panel can take; if it isn't there, the key, to the browser's own process. What the page made of it is
+        not judged here (changed None): one place does that for every press (engine/watch.py; Autopilot's Verify).
         Bug 63: one press for one command, whatever the page shows after. A payment still going through, or a message
         that went (a chat's address never changes), looks just like an Enter that did nothing, so a press that ran or
         may have run is never followed by another here. The planner looks again; if it presses again, that is a new
-        command with its own checks and card, and it goes as the key, since the first way showed nothing."""
+        command with its own checks and card, and it goes as the key when the page is still as it was before the first
+        (live, 22 Dec: four Enters "ok" and Amazon never searched)."""
         why = await self._ready_in_front()
         if why:
             return done(False, reason=why)
         # the page as it is before the key: this key press's read (its address), not a second read of the page
         seen = self._key_page if self._key_page is not _UNREAD and self._key_page else None
         before = await asyncio.to_thread(self._page_mark, seen)
+        self._confirm_unseen = self._confirm_unseen or self._confirmed_on == before
         got = "unsupported" if self._confirm_unseen else \
             await asyncio.to_thread(platform.get().confirm_focused, self.pid, key == "escape")
-        pressed = got in ("ran", "unsure")
-        if not pressed:
-            r = await self._shell(done, "key", key=key)
-            if not r.ok:
-                return r
-        changed = await self._changed_since(before)
-        if pressed and not changed:
-            self._confirm_unseen = True
-        return done(True, changed=True if changed else None)
+        if got in ("ran", "unsure"):
+            self._confirmed_on = before
+            return done(True, changed=None)
+        return await self._shell(done, "key", key=key)
 
     async def _back(self, done) -> ActResult:
         back = (self._page or {}).get("back")

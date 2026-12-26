@@ -177,6 +177,11 @@ class ShellClient:
     def _clicked(self, reply: dict) -> bool:
         got = reply.get("click")
         self._receipt = dict(got, at=time.monotonic()) if isinstance(got, dict) else None
+        if isinstance(got, dict) and got.get("posted") is False:
+            from .base import NotAttempted
+
+            self._receipt = None
+            raise NotAttempted("another app is in front")  # nothing was pressed: the caller may try again
         return bool(reply.get("ok"))
 
     def _open(self) -> _Conn:
@@ -221,12 +226,14 @@ class ShellClient:
             return False
 
     def input(self, kind: str, **args) -> bool:
-        """click at a point; key (space, return or tab only); type text into
+        """click at a point (with `pid`, only while that app is in front); key (space, return or tab only); type text into
         the focused field (phase 5). NotAttempted for anything else."""
         from .base import KEYS, NotAttempted
 
         if kind == "click":
-            return self._clicked(self.request("click", x=float(args["x"]), y=float(args["y"])))
+            pid = int(args.get("pid") or 0)
+            return self._clicked(self.request("click", x=float(args["x"]), y=float(args["y"]),
+                                              **({"pid": pid} if pid > 0 else {})))
         if kind == "key":
             key = str(args.get("key") or "")
             if key not in KEYS:
