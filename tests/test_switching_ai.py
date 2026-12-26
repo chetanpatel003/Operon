@@ -152,3 +152,14 @@ async def test_files_stands_in_too(ais, calls):
     assert await files_loop._ask(turn, "s", "u") == 'done "Inbox."\n'
     assert calls.seen == ["gemini", "oculiz_ai", "oculiz_ai"]
     assert len([e for e in said if e.get("type") == "notice" and brain.label("gemini") in e["message"]]) == 1
+
+
+async def test_the_stronger_planner_is_stood_in_for_too(ais, calls):
+    """On auto, a miss takes the strongest of the user's own AIs. It gives nothing: Oculiz AI goes on, and stays."""
+    calls.broken["claude"] = brain.ModelTimeout("slow")
+    plan, host = BrainPlanner(), RecHost()
+    plan.escalate()
+    res = await Engine(goal="tell me the title", driver=mail_driver(), planner=plan, host=host).run()
+    assert res.outcome == DONE and calls.seen == ["claude", "oculiz_ai"] and brain.current_choice() == "auto"
+    said = [x for x in host.said if brain.label("claude") in x]
+    assert len(said) == 1 and "go back" not in said[0]  # they never picked it: nothing to go back from
