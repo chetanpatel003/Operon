@@ -97,6 +97,12 @@ class ClickRecord:
             log.exception("a click's record couldn't be written")
         self._pressed = float(got.get("at") or time.monotonic())
 
+    @property
+    def signed(self) -> bool:
+        """The window's title or the app's windows changed after the press, and weren't changing before it."""
+        at, seen = self._pressed, list(self._seen)
+        return at is not None and len(seen) > 1 and seen[-1][0] > at and sum(t <= at for t, _ in seen) == 1
+
     def end(self) -> None:
         """The next action begins, or the task is over."""
         self._over.set()

@@ -62,12 +62,18 @@ def _differing(a: dict, b: dict) -> set:
 class Mark:
     look: Observation
     moving: frozenset = frozenset()  # the places that changed by themselves before the press
+    second: tuple = ()  # the controls of that second reading, to compare with one made the same way after the press
 
     def also(self, controls: Optional[Iterable[Control]]) -> "Mark":
         """With a second reading of the same window, made before the press. Only a place both have counts: the two
         readings don't list quite the same controls."""
         was, now = _slots(self.look.controls), _slots(controls or ())
-        return Mark(self.look, frozenset(k for k in was.keys() & now.keys() if was[k] != now[k]))
+        return Mark(self.look, frozenset(k for k in was.keys() & now.keys() if was[k] != now[k]), tuple(controls or ()))
+
+    def shows_sign(self, controls: Iterable[Control]) -> bool:
+        """Anything else there than at the second reading, before the press."""
+        now = _slots(controls)
+        return bool(self.second and now and _differing(_slots(self.second), now) - self.moving)
 
     def shows_change(self, now: Observation, picture_changed=None) -> Optional[bool]:
         """Is `now` another screen than the one marked? None when it can't be told (a look with nothing in it).

@@ -2186,6 +2186,42 @@ class Engine:
             last, obs, reads = obs, await self._read_screen(), reads + 1
             if watch_mod.settled(last, obs):
                 break
+        self._judge(press, obs, seen, reads, t0)
+        return obs
+
+    async def _judge_first(self, k: CommandKind) -> None:
+        """Before the next command of the same reply, or its done: what did the click before it do? At the first sign of
+        a reaction the next one starts (the driver finds its target again); with none, the rest of the reply isn't run.
+        Not after an Enter: lines typed one after another show nothing here."""
+        press = self._press
+        if press is None or press.note or not press.shows or press.key[0] == CommandKind.KEY.value \
+                or k in READ_ONLY_KINDS or not (k in DRIVER_KINDS or k == CommandKind.DONE):
+            return
+        t0, reads, seen, obs = time.monotonic(), 0, None, press.mark.look
+        astray = press.landed in ("other", "oculiz")
+        peek = getattr(self.driver, "peek", None) if press.mark.second and not astray else None
+        while True:
+            if not astray and self._record is not None and self._record.signed:
+                seen = True
+            elif callable(peek):
+                try:
+                    seen = press.mark.shows_sign(await peek())
+                except Exception:
+                    peek = None
+                    continue
+                reads += 1
+            else:
+                obs = await self._read_screen()
+                seen, reads = press.mark.shows_change(obs, self._picture_changed), reads + 1
+            if seen is not False or astray or time.monotonic() - t0 >= watch_mod.FIRST_S or self._limit():
+                break
+            await self._pause(watch_mod.POLL_S)
+        if self._judge(press, obs, seen, reads, t0) != watch_mod.CHANGED:
+            self._stale = True
+            raise _Replan()
+
+    def _judge(self, press: _Press, obs: Observation, seen: Optional[bool], reads: int, t0: float) -> str:
+        """The one place that says what a press did, to the task list, the planner and the trace."""
         got = watch_mod.result(seen, press.landed, watch_mod.clear_change(press.mark, obs, press.target), press.commits)
         if not press.shows and got != watch_mod.ELSEWHERE:
             got = watch_mod.CHANGED
@@ -2201,7 +2237,7 @@ class Engine:
                 self._unseen_presses[press.key] = self._unseen_presses.get(press.key, 0) + 1
             press.note = watch_mod.NOTES[got].format(what=f'"{press.what[:80]}"')
             self._answers.append(press.note)
-        return obs
+        return got
 
     async def _still_the_same(self, key: tuple, what: str) -> None:
         """Right before the press nothing was seen from is made again: a fresh look. The screen has changed since, so
@@ -2777,6 +2813,7 @@ class Engine:
                                      "to another app or assistant. Do the task yourself: open the app it needs (open "
                                      "app), hand a file to make to files, or answer with done.")
                 raise _Replan()
+        await self._judge_first(k)
         if k == CommandKind.DONE:
             await self._done(cmd)
         if k == CommandKind.SAY:
