@@ -52,9 +52,8 @@ def test_an_older_saved_pick_of_one_oculiz_model_means_oculiz_ai(monkeypatch):
 
 def test_switch_to_llama_is_not_a_model_switch(monkeypatch):
     _connected(monkeypatch, ["oculiz_ai"])
-    choice, _ = asyncio.run(model_switch.resolve("llama"))
-    assert choice == ""
-    assert asyncio.run(model_switch.resolve("oculiz ai")) == ("auto", "Oculiz AI")
+    assert model_switch.asked("switch to llama") is None and model_switch.asked("switch to oculiz ai") == "auto"
+    assert asyncio.run(model_switch.resolve("auto")) == ("auto", "Oculiz AI")
 
 
 def test_skills_and_memory_are_off_and_their_api_is_gone():

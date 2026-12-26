@@ -113,8 +113,7 @@ def test_a_failed_turn_says_busy_or_the_daily_limit(v1):
 
 @pytest.mark.parametrize("choice", ["claude", "gpt4o", "gemini", "openrouter", "ollama", "best"])
 def test_switching_or_routing_to_the_best_model_says_v1_uses_oculiz_ai(v1, choice):
-    said, rest = asyncio.run(session._switch_model(None, "companion", choice, ""))
-    assert (said, rest) == (edition.V1_SWITCH, "")
+    assert asyncio.run(session._switch_model(None, "companion", choice)) == edition.V1_SWITCH
     assert session.STATE.choice.get("companion", "auto") != choice
 
 

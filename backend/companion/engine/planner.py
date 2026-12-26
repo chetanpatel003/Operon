@@ -83,6 +83,9 @@ done "what you did, or the answer"
                          each, up to 8, after one line that says what they are: steps to follow in order (a how-to)
                          start "1. ", "2. ", "3. "; anything else (key points, options, times) starts "• ". The quotes
                          close after the last.
+switch_ai "Claude"       ONLY when the user wants another AI to answer them from now on (Claude, GPT, Gemini …, "best", or
+                         "auto" for Oculiz's own), then the rest of the GOAL. The site, app, tab or meeting of such a
+                         name is opened or clicked like any other
 routine save "name"      save the LAST TASK under that name (when the user asks to keep it)
 routine run "name"       do one of the user's ROUTINES now (when the user asks for it by name)
 

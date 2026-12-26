@@ -344,6 +344,22 @@ async def for_screen(strong: bool = False) -> tuple[str, str]:
     return await resolve_screen(choice)
 
 
+async def stand_in(tool: str) -> tuple[str, str] | None:
+    """Oculiz AI, for the rest of a request whose AI (`tool`, one of the user's own) failed or never began to answer
+    (bug 182); None when there is no Oculiz AI to turn to. The saved choice stays as the user left it."""
+    if tool in ("", "fake", "oculiz_ai") or "oculiz_ai" not in await registry.connected_tools():
+        return None
+    model = await _model_for("oculiz_ai")
+    return ("oculiz_ai", model) if model else None
+
+
+def stand_in_line(tool: str) -> str:
+    line = f"{label(tool)} didn't answer, so Oculiz AI is doing this one."
+    if current_choice() in ("", "auto"):  # not an AI they picked: nothing to go back from
+        return line
+    return line + ' To stay with Oculiz AI, say "go back to Oculiz".'
+
+
 async def for_work(choice: str) -> tuple[str, str]:
     """(tool, model) for real work the AI does itself (the user's direction, 18 Dec 2026: a document, a sheet with
     pivots, a deck, code): on Auto, the strongest of the user's own AIs, else Oculiz AI (loop.decide then asks it for

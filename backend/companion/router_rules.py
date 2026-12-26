@@ -32,8 +32,8 @@ def _skills_on() -> bool:
 Test = Callable[["object"], object]  # a router.Request -> a truthy value when the rule applies
 
 # -- 1. shortcuts: handled before any profile runs, exactly as today ----------------------
-# (name, test). The first that applies wins; a model switch with more words
-# after it ("switch to Claude and summarise this") is routed again on the rest.
+# (name, test). The first that applies wins. A model switch is one only when it is the
+# whole request (bug 182); "switch to Claude and summarise this" routes like any other request.
 SHORTCUTS: list[tuple[str, Test]] = [
     # Part A (F263): words about the Autopilot switch ("turn on autopilot", "autopilot band karo"): a code line saying
     # where the switch is; nothing changes, no model call. Before model_switch ("switch on autopilot").

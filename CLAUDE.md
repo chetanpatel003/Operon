@@ -760,6 +760,10 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   - 1 and 0.2 credits × `AI_MODEL_MULT`;
   - `ENGINE_PER_ACCOUNT_PER_DAY`, read in preflight's single D1 batch;
   - the planner's first-word limit is 15 s (`brain.ENGINE_FIRST_TOKEN_S`).
+- **Which AI answers (bug 182, `model_switch.py`, the app's one rule).** Code switches, with no model call, only when the
+  whole request is a switch to a named AI. Anything longer is the planner's: `switch_ai "Claude"`, only for an AI the
+  user's own words name. When the user's own AI fails or never begins to answer, Oculiz AI does the rest of that request
+  (`brain.stand_in`; the planner and Files), said once; the saved choice stays.
 - **Trace** (`trace.py`): `<data dir>/logs/engine/<task>.jsonl`, 0600, kept 7 days. It never holds typed values,
   words or frames.
   - Each click also has `sent` (whose window macOS took the press to, who had the keyboard before and after, whether the

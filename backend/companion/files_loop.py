@@ -207,14 +207,25 @@ async def _pick_model(turn, host) -> tuple[str, str]:
 
 
 async def _ask(turn, system: str, user: str) -> str:
+    import httpx
+
     from . import brain
 
     text = ""
-    async for chunk in brain.stream(turn.tool, turn.model, system, [{"role": "user", "content": user}], None,
-                                    meter=turn.meter, kind="files"):
-        text += chunk
-        if turn.cancel.is_set():
+    while True:
+        try:
+            async for chunk in brain.stream(turn.tool, turn.model, system, [{"role": "user", "content": user}], None,
+                                            meter=turn.meter, kind="files"):
+                text += chunk
+                if turn.cancel.is_set():
+                    break
             break
+        except (brain.ModelClientError, brain.ModelTimeout, httpx.TransportError):
+            other = None if text or turn.cancel.is_set() else await brain.stand_in(turn.tool)
+            if other is None:
+                raise
+            turn.emit({"type": "notice", "message": brain.stand_in_line(turn.tool)})  # bug 182
+            turn.tool, turn.model = other
     turn.tinfo["calls"] = turn.tinfo.get("calls", 0) + 1
     return text
 

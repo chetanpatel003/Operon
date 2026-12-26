@@ -297,13 +297,13 @@ def test_the_job_prompt_makes_files_without_python():
 
 # -- "use Claude": the AI that answers --------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("words,name", [("use Claude", "Claude"), ("switch to gemini flash please", "gemini flash"),
-                                        ("go back to auto", "auto"), ("Oculiz, use the best model", "the best"),
-                                        ("change the model to GPT-4o", "GPT-4o")])
-def test_the_words_that_name_an_ai(words, name):
+@pytest.mark.parametrize("words,choice", [("use Claude", "claude"), ("switch to gemini please", "gemini"),
+                                        ("go back to auto", "auto"), ("Oculiz, use the best model", "best"),
+                                        ("change the model to GPT-4o", "gpt4o")])
+def test_the_words_that_name_an_ai(words, choice):
     from backend.companion.engine import model_switch
 
-    assert model_switch.name_of(words) == name
+    assert model_switch.asked(words) == choice
 
 
 @pytest.mark.parametrize("words", ["use the calculator", "open youtube", "use google to search for Quarkle"])

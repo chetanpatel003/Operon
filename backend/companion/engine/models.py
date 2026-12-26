@@ -32,6 +32,8 @@ class BrainPlanner:
     last_meter: dict = field(default_factory=dict)
     last_ms: int = 0
     ended: str = ""  # how the last reply's stream ended (Planner.stream)
+    tool: str = ""  # the AI of the last call
+    instead: Optional[tuple] = None  # bug 182: Oculiz AI, once the user's own AI has failed in this request
     strong: bool = False  # item 3: set by the loop after repeated misses; the rest of the task uses a stronger model
 
     def escalate(self) -> bool:
@@ -42,6 +44,21 @@ class BrainPlanner:
         """Back to the everyday model, once the stronger one has the task moving again (23 Dec)."""
         self.strong = False
 
+    async def stand_in(self) -> str:
+        """The last call failed or never began: Oculiz AI does the rest of this request. The line that says so, or ""
+        when that call was Oculiz AI's already or there is none."""
+        from .. import brain
+
+        failed = self.tool
+        self.instead = await brain.stand_in(failed)
+        return brain.stand_in_line(failed) if self.instead else ""
+
+    def name(self) -> str:
+        """The user's own AI that answered (or didn't) last, by name; "" for Oculiz AI."""
+        from .. import brain
+
+        return "" if self.tool in ("", "fake", "oculiz_ai") else brain.label(self.tool)
+
     async def stream(self, request: PlanRequest) -> AsyncIterator[str]:
         import httpx
 
@@ -50,9 +67,10 @@ class BrainPlanner:
         t0 = time.monotonic()
         self.ended = ""
         try:
-            tool, model = await brain.for_screen(strong=self.strong)  # the user's choice, else Auto (or stronger)
+            tool, model = self.instead or await brain.for_screen(strong=self.strong)  # the user's choice, else Auto (or stronger)
         except brain.NoModel as e:
             raise PlannerError(str(e)) from e
+        self.tool = tool
         if tool == "fake":  # E4: the scripted test model (OCULIZ_FAKE_BRAIN): a short demo plan, no network
             for chunk in demo_reply(request):
                 yield chunk

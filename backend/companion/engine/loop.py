@@ -2589,6 +2589,8 @@ class Engine:
                 except StopAsyncIteration:
                     break
                 except asyncio.TimeoutError:
+                    if first and await self._other_ai():
+                        return None
                     if self._slow < SLOW_RETRIES and not self.stopped():
                         # Live, 21 Dec: the AI's reply to one big page (Amazon, 168 controls and a picture) took
                         # 18-20 s now and then while most took 2-9 s, and one slow reply ended the whole task. A slow
@@ -2598,7 +2600,7 @@ class Engine:
                         self._again = True  # ask again at once: not a look with nothing to do
                         return None
                     self.trace.event("planner", outcome="timeout", first=first)
-                    return self._result(FAILED, "I couldn't reach the AI in time.")
+                    return self._result(FAILED, self._unreached(" in time"))
                 if chunk is None:  # stopped while the planner was writing
                     return self._result(STOPPED, "Stopped.")
                 if first:
@@ -2621,9 +2623,11 @@ class Engine:
             return self._reply_read(bad)
         except PlannerError as e:
             self.trace.event("planner", outcome="error", limit=bool(getattr(e, "user_line", "")))
+            if await self._other_ai():
+                return None
             if (opened := await self._open_anyway()) is not None:
                 return opened
-            return self._result(FAILED, getattr(e, "user_line", "") or "I couldn't reach the AI.")
+            return self._result(FAILED, getattr(e, "user_line", "") or self._unreached())
         finally:
             try:
                 await agen.aclose()
@@ -2748,6 +2752,9 @@ class Engine:
             raise _Unread("too_long", f"{line.chars} characters, at most {MAX_LINE}; shorten it or do it in parts")
         if line.lower().startswith("routine "):
             await self._routine(line)
+            return
+        if line.lower().startswith("switch_ai "):
+            await self._switch_ai(line)
             return
         if line.lower().startswith(("files ", "make ")):
             await self._files(line)
@@ -3649,6 +3656,41 @@ class Engine:
                 await old.close()
             except Exception:
                 pass
+
+    async def _switch_ai(self, line: str) -> None:
+        """`switch_ai "Claude"`: the user's words ask for another AI and more (bug 182). It touches nothing on the screen."""
+        import re as _re
+
+        from . import model_switch
+
+        m = _re.match(r'switch_ai\s+"([^"]{1,40})"\s*$', line.strip(), _re.IGNORECASE)
+        if not m:
+            raise _Unread("bad_switch_ai")
+        switched, said = await model_switch.by_planner(m.group(1), self.request)
+        self.trace.event("switch_ai", switched=switched)
+        if not switched and said:
+            raise _Finish(self._result(DONE, said))
+        self._answers.append(f"SWITCHED: {m.group(1)} NOW ANSWERS the user. Do not write switch_ai again: do the rest of "
+                             "the GOAL, or write done." if switched else
+                             "NOT SWITCHED: the user didn't name that AI. Do not write switch_ai: do what the GOAL asks.")
+        self._again = True
+        raise _Replan()
+
+    async def _other_ai(self) -> bool:
+        """The AI the user picked failed, or never began to answer: Oculiz AI does the rest of this request (bug 182),
+        said once. False when it was Oculiz AI's own call, or there is none to turn to."""
+        ask = getattr(self.planner, "stand_in", None)
+        line = await ask() if callable(ask) and not self.stopped() else ""
+        if not line:
+            return False
+        self.trace.event("planner", outcome="other_ai")
+        await self.host.say(line)
+        self._again = True  # ask again at once
+        return True
+
+    def _unreached(self, more: str = "") -> str:
+        name = getattr(self.planner, "name", None)
+        return f"I couldn't reach {(name() if callable(name) else '') or 'the AI'}{more}."
 
     async def _routine(self, line: str) -> None:
         """E3: `routine save "name"` / `routine run "name"` (the model decided; these never touch the screen)."""
