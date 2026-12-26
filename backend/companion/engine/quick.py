@@ -8,6 +8,7 @@
     commits    does this key reach other people, spend money, or do what can't be undone? -> bool
     orders     would Enter in this box place an order, pay or send a form in? -> bool
     deletes    does this Delete key remove something for good? -> bool
+    person     is this name, in the request, someone to reach and not a thing? -> bool
     same       is this dialog about what the user agreed to, and no more? -> bool
 
 Every question has a timeout. A decider that fails or times out falls back to the offline check (no model, no network);
@@ -30,8 +31,9 @@ from . import risky
 FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT = "for_me", "step_done", "risk", "about_contents", "do_it"
 COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS = "commits", "shortcut", "press", "left", "kind", "orders"
 DELETES, SAME = "deletes", "same"  # bug 68
+PERSON = "person"  # bug 179
 QUESTIONS = (FOR_ME, STEP_DONE, RISK, ABOUT_CONTENTS, DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS,
-             DELETES, SAME)
+             DELETES, SAME, PERSON)
 KINDS = ("send", "submit", "order", "pay", "delete", "cancel", "none")  # what a request asks for in the end (kind)
 DEFAULT_TIMEOUT_S = 2.5
 
@@ -94,7 +96,7 @@ class OfflineQuick:
             from ..terminal import words
 
             return words.asks_contents(_request(text))
-        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS, DELETES, SAME):
+        if question in (DO_IT, COMMITS, SHORTCUT, PRESS, LEFT, KIND, ORDERS, DELETES, SAME, PERSON):
             # no word table judges it: with no model there is no answer, and the caller lets the done stand (do_it),
             # asks the user (commits, shortcut, press, kind, orders) or has the planner look again (left)
             raise Malformed("needs the model")
@@ -223,6 +225,10 @@ _PROMPTS = {
     SAME: 'The user agreed to AGREED TO. That opened the DIALOG. Would pressing BUTTON in it do that same thing to that '
           'same thing, and nothing more? Answer false when the DIALOG names another person, chat, order or item, or '
           'does more: more items, for everyone. When you cannot tell, answer false. Answer JSON {"answer": true|false}.',
+    PERSON: 'In the user\'s REQUEST, is NAME a person or a group of people the user wants to reach: to message, call, '
+            'write to, or open the chat of? A song, a singer to play, a film, a product, a file, a place, a word to look '
+            'up or the message itself is not. The REQUEST can be in any language, and NAME may be spelled in another '
+            'way or another script than there. When you cannot tell, answer false. Answer JSON {"answer": true|false}.',
     ABOUT_CONTENTS: 'Does the user\'s REQUEST ask about what is written inside a file: to read it, say what it says or '
                     'holds, summarise, explain, quote, analyse, total or search its text? "It", "that" or "this" may '
                     'mean a file named under EARLIER. Finding, opening, listing, moving, renaming or deleting a file, or '

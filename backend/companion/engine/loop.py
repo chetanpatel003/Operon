@@ -271,6 +271,7 @@ USERS_OWN = frozenset({"secure_field", *(f"check:{c}" for c in (
     errors.PERMISSION_PROMPT, errors.SECURITY_SETTING))})
 MAX_HANDOVERS = 3  # in a row with nothing done between them (a password, a code, a CAPTCHA): then it stops
 CUT_RETRIES = 2  # replies in a row that stopped early with nothing run, asked again; the next one ends the task
+FIND_S, FIND_POLL_S = 1.2, 0.3  # how long a search for a person may take to show them, before "nobody by that name"
 SLOW_RETRIES = 2  # a slow planner reply is asked again this many times in one task before the task gives up
 
 
@@ -1074,7 +1075,10 @@ class Engine:
         self._wrote: Optional[asked_send.Wrote] = None  # the AI's own words standing in a box, not sent by anyone yet
         self._people: set = set()  # asked_send: the chats the list offered under a name the user said
         self._names: dict = {}  # the people and chats seen in each app, for a name that was heard wrong (alike)
-        self._looked_up = ""  # the last words typed: a search box clicked by its point isn't known to be one
+        self._looked_up = ""  # the last words typed, until a look has shown what came of them (any box: a search
+        # box clicked by its point isn't known to be one)
+        self._persons: dict = {}  # bug 179: what was looked up -> the quick check's answer: someone to reach, or a thing
+        self._empty: set = set()  # (where, words): searches that showed nobody by them
         self._not_found: set = set()  # the names whose search showed nobody by them, told once each
         self._confirmed_names: set = set()  # names near the one that was said, that the user said they mean
         self._approvals = approvals_mod.Approvals(getattr(getattr(getattr(actor, "gate", None), "turn", None), "task",
@@ -2443,7 +2447,7 @@ class Engine:
     async def _look(self) -> Observation:
         t0 = time.monotonic()
         last = self._obs
-        obs = await self._watch(await self._read_screen())
+        obs = await self._who_came_up(await self._watch(await self._read_screen()))
         did, self._did_since = self._did_since, []
         if did and did[-1:] * len(did) == did and did[-1] == CommandKind.SCROLL and self._planned is not None \
                 and watch_mod.Mark(self._planned).shows_change(obs, self._picture_changed) is False:
@@ -2465,7 +2469,6 @@ class Engine:
             if self._recipe is not None:
                 self.trace.event("recipe", place=self._place, steps=len(self._recipe.get("steps") or []))
         self._people |= asked_send.people(obs, self.goal)
-        self._look_for_name(obs)
         for line in self._ledger.review(obs):
             self._answers.append(line)
             self.trace.event("verify", outcome="failed", **self._ledger.counts())
@@ -2488,27 +2491,54 @@ class Engine:
             self._in_the_way(self.looks)
         return obs
 
-    def _look_for_name(self, obs: Observation) -> None:
-        """The search for a person shows nobody by that name: the planner is told who is near it, and to ask."""
-        now = alike.names_on(obs)
-        seen = self._names.setdefault(obs.where or "", [])
-        seen += [n for n in now if n not in seen]
-        for said in alike.sought(self.request):
-            if not alike.is_for(self._looked_up, said) or said in self._not_found or alike.shown(said, now):
-                continue
-            self._not_found.add(said)
-            near = alike.like(said, seen)
-            self._answers.append(alike.nobody(said, near))
-            self.trace.event("name_not_found", near=len(near))  # how many, never a name
+    async def _person(self, name: str) -> bool:
+        """This name, in the user's request, is someone to reach: by code for "send ... to NAME", else by the quick
+        check, once for each name (bug 179: in any wording or language). No answer: no."""
+        if any(alike.is_for(name, s) for s in alike.sought(self.request)):
+            return True
+        key = fold(name)
+        if key not in self._persons:
+            self._persons[key] = None
+            if self.quick is not None and modes.acts(self.mode):
+                ans = await quick_mod.ask(self.quick, quick_mod.PERSON, f"REQUEST: {self.request[:400]}\nNAME: {name[:60]}")
+                self.trace.event("quick", question="person", answer=ans.value, by=ans.source, ms=ans.ms)
+                self._persons[key] = ans.value if ans.source == "model" else None
+        return self._persons[key] is True
 
-    def _only_sounds_like(self, cmd: Command, ctl: Optional[Control]) -> str:
+    async def _who_came_up(self, obs: Observation) -> Observation:
+        """The first look after a name was typed to find someone. Nobody by it in the list, also after the results had
+        time to come: the planner is told who is near it, and to ask. A list that still shows the old chats is no proof
+        that anyone was found (live, 27 Dec), nor is it one that nobody was: only the name itself counts."""
+        looked_up, self._looked_up = alike.a_name(self._looked_up), ""
+        names = alike.names_on(obs)
+        if looked_up and not alike.shown(looked_up, names) and await self._person(looked_up):
+            until = time.monotonic() + FIND_S
+            while not alike.shown(looked_up, names) and time.monotonic() < until and not self.stopped():
+                await asyncio.sleep(FIND_POLL_S)
+                obs = await self._read_screen()
+                names = alike.names_on(obs)
+        else:
+            looked_up = ""
+        seen = self._names.setdefault(obs.where or "", [])
+        seen += [n for n in names if n not in seen]
+        if looked_up and not alike.shown(looked_up, names):
+            said = next((s for s in alike.sought(self.request) if alike.is_for(looked_up, s)), looked_up)
+            self._empty.add((obs.where or "", fold(looked_up)))
+            if said not in self._not_found:
+                self._not_found.add(said)
+                near = alike.like(said, seen)
+                self._answers.append(alike.nobody(said, near))
+                self.trace.event("name_not_found", near=len(near))  # how many, never a name
+        return obs
+
+    async def _only_sounds_like(self, cmd: Command, ctl: Optional[Control]) -> str:
         """What to tell the planner when it picks someone whose name only sounds like the one the user said."""
         name = alike.name_of(ctl) if ctl is not None and cmd.kind == CommandKind.CLICK else \
             alike.name_in(cmd.text or "") if cmd.kind == CommandKind.CLICK_AT else ""  # a row seen in the picture only
         if not name or name in self._confirmed_names or asked_send.named_in(self.request, name, ""):
             return ""
-        said = next((s for s in alike.sought(self.request) if alike.like(s, [name])), "")
-        return alike.not_sure(said, name) if said else ""
+        said = next((s for s in alike.sought(self.request) if alike.like(s, [name])), "") or alike.said_like(self.request, name)
+        return alike.not_sure(said, name) if said and await self._person(said) else ""
 
     def _tell(self, note: str) -> None:
         """A note for the planner, once: the same one again would only push the others out of the few it is shown."""
@@ -2920,7 +2950,7 @@ class Engine:
         ctl = await self._target(cmd)
         if ctl is not None and ctl.ref != cmd.ref:
             cmd = dataclasses.replace(cmd, ref=ctl.ref)  # found again: every check and the press use its number now
-        if self.mode != Mode.DRY_RUN and (unsure := self._only_sounds_like(cmd, ctl)):
+        if self.mode != Mode.DRY_RUN and (unsure := await self._only_sounds_like(cmd, ctl)):
             self.trace.event("line", ok=False, reason="name_only_alike")
             self._answers.append(unsure)
             raise _Replan()
@@ -2942,6 +2972,11 @@ class Engine:
                 self.trace.event("line", ok=False, reason="name_in_a_chat")
                 self._answers.append(wrong)
                 self._miss("name_in_a_chat")
+                raise _Replan()
+            if (self._obs.where or "", fold(alike.a_name(cmd.text or ""))) in self._empty:
+                self.trace.event("line", ok=False, reason="searched_already")
+                self._answers.append(alike.again(cmd.text or ""))
+                self._miss("searched_already")
                 raise _Replan()
         self.safety.checked = ""  # an answer is for one press
         if asked_send.searches(cmd, self._typed) and self.mode != Mode.DRY_RUN:
@@ -4184,7 +4219,10 @@ class Engine:
         elif cmd.kind == CommandKind.KEY and cmd.key == "Enter":
             self._wrote = None
         if cmd.kind == CommandKind.TYPE and res.ok:
-            self._looked_up = cmd.text or ""
+            to_a_chat = tctl is not None and right_box.of_a_chat(tctl)
+            self._looked_up = "" if to_a_chat else cmd.text or ""
+        elif cmd.kind in CLICKS:
+            self._looked_up = ""  # something else is on the screen now than what the search showed
         self._trail.append(learned_mod.step_of(cmd, ctl))
         self._stale = True
         if self._limit():

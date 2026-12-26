@@ -75,8 +75,30 @@ def names_on(obs: Optional[Observation]) -> list[str]:
     return list(dict.fromkeys(n for c in (obs.controls if obs is not None else ()) if (n := name_of(c))))
 
 
+MOST_WORDS = 5  # a name looked up; longer is a sentence
+
+
+def a_name(text: str) -> str:
+    """What was looked up, when it can be a name: a few words, no address, with letters in them."""
+    from .. import commits
+
+    t = " ".join(visible(text or "").split()).strip(" .,")
+    return t if t and len(t.split()) <= MOST_WORDS and any(c.isalpha() for c in t) and not commits.looks_like_address(t) else ""
+
+
+def said_like(request: str, name: str) -> str:
+    """The word of the request that only sounds like this name, "" when none does or the request says the name itself."""
+    return next((w for w in dict.fromkeys(words(request)) if like(w, [name])), "")
+
+
+def again(name: str) -> str:
+    return (f'"{name[:40]}" WAS NOT TYPED AGAIN: ALREADY SEARCHED here and nobody by it came up. Ask the user who '
+            "they mean, or open the row if you see it now.")
+
+
 def sought(request: str) -> list[str]:
-    """Whom the request sends something to, by code."""
+    """Whom the request sends something to, where its words say it in the one way code reads ("send ... to NAME").
+    Every other way is found by what the task really looks up (loop._person)."""
     from ..scope import _SEND_TO_PERSON
 
     return list(dict.fromkeys(n for m in _SEND_TO_PERSON.finditer(request or "") if (n := m.group(1).strip(" .,"))))

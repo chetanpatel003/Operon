@@ -15,7 +15,7 @@ from . import asked_send
 WORDS = (CommandKind.DONE, CommandKind.SAY, CommandKind.ASK)  # for the user: nothing is done on the screen
 
 
-def _box_of_a_chat(box: Control) -> bool:
+def of_a_chat(box: Control) -> bool:
     from .. import commits
 
     name = (box.name or "").strip()
@@ -35,7 +35,7 @@ def not_here(cmd: Command, box: Optional[Control], obs: Optional[Observation], r
              offered: frozenset = frozenset()) -> str:
     """What to tell the planner when this types a name it is looking for into someone else's chat; "" when it doesn't.
     searched: what this task typed into search boxes. In the chat of someone the request names, it may be a message."""
-    if cmd.kind != CommandKind.TYPE or box is None or obs is None or not _box_of_a_chat(box):
+    if cmd.kind != CommandKind.TYPE or box is None or obs is None or not of_a_chat(box):
         return ""
     text = fold(cmd.text or "").strip(" .,")
     if not text or text not in sought(request) | searched:
