@@ -2999,7 +2999,7 @@ class Engine:
         same = [c for c in self._obs.controls if (c.role or "").lower() in asked_send._BOXES and c.name == name]
         return same[0] if len(same) == 1 else Control(ref=0, role="textbox", name=name)
 
-    async def _send_card(self, cmd: Command, ctl: Optional[Control]) -> tuple[Optional[asked_send.Message], str]:
+    async def _send_card(self, cmd: Command, ctl: Optional[Control], a_message: bool = True) -> tuple[Optional[asked_send.Message], str]:
         """What this press sends and to whom, and the card's words: the one place that writes them (bug 180). Read off
         the box as it is now: a look from before the last words went in would show an old draft. What can't be read,
         the card says."""
@@ -3015,7 +3015,7 @@ class Engine:
             return None, asked_send.send_card(obs, approvals_mod.label_of(cmd, ctl), typed, self._pasted, chat)
         if not msg.to and chat:
             msg = dataclasses.replace(msg, to=chat)
-        return msg, asked_send.card(msg)
+        return msg, asked_send.card(msg, a_message=a_message)
 
     async def _command(self, cmd: Command, t0: float, origin: str = "", use_model: bool = True) -> None:
         """One driver command, from a planner line or (E7) an instant command: safety, then the plan card (dry run)
@@ -3339,10 +3339,11 @@ class Engine:
         Not known, no answer, any doubt: False, and the card asks."""
         from .. import commits
 
-        self._in_a_message_box = False
+        named = self._wrote.ctl
+        self._in_a_message_box = named is not None and asked_send.reaches(named.name or "", "", cmd.key) is True
         if self.mode == Mode.DRY_RUN:
             return False  # nothing was typed: there is no box to read
-        read, named = getattr(self.driver, "typing_in", None), self._wrote.ctl
+        read = getattr(self.driver, "typing_in", None)
         at = await read() if callable(read) else None
         if at is not None and (at["secure"] or not at["box"]):
             return False  # the keyboard isn't in a text box: Enter there may press a button
@@ -4027,7 +4028,7 @@ class Engine:
         if verdict.action == CONFIRM and verdict.rule in (*asked_send.RULES, OWN_WORDS) \
                 and self.safety.commit_of(cmd, ctl, self._obs, self.request) not in OWN_CARD:
             # "Send a hi to Chetan on WhatsApp": the request is the yes, once the screen shows it is that message
-            msg, words = await self._send_card(cmd, ctl)
+            msg, words = await self._send_card(cmd, ctl, verdict.rule != OWN_WORDS or self._in_a_message_box)
             if msg is None and asked_send.sends(cmd, ctl):
                 verdict = dataclasses.replace(verdict, card=words)
             if msg is not None:
