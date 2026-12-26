@@ -327,36 +327,28 @@ def set_choice(choice: str) -> str:
     return choice
 
 
-async def for_screen(strong: bool = False) -> tuple[str, str]:
-    """(tool, model) for a request that sends the screen, honouring the saved choice. `strong` (item 3, the engine
-    after repeated misses) on Auto: the strongest of the user's own AIs, else Oculiz AI (whose engine_hard route is
-    the stronger chain). A model the user chose is always kept."""
+async def for_screen() -> tuple[str, str]:
+    """(tool, model) for a request that sends the screen: the AI the user chose, for every step of it. Auto is Oculiz AI,
+    also for the stronger planner after a miss (its engine_hard route): until bug 186 that step took the strongest of the
+    user's own AIs, which they hadn't chosen."""
     choice = current_choice()
-    if strong and choice in ("", "auto") and os.environ.get("OCULIZ_FAKE_BRAIN") != "1":
-        connected = await registry.connected_tools()
-        for tool in BEST_ORDER:
-            if tool in connected and tool not in LOCAL_ONLY:
-                model = await _model_for(tool)
-                if model:
-                    return tool, model
-    if choice in ("", "auto"):
-        return await pick()
-    return await resolve_screen(choice)
+    return await (pick() if choice in ("", "auto") else resolve_screen(choice))
 
 
-async def for_work(choice: str) -> tuple[str, str]:
-    """(tool, model) for real work the AI does itself (the user's direction, 18 Dec 2026: a document, a sheet with
-    pivots, a deck, code): on Auto, the strongest of the user's own AIs, else Oculiz AI (loop.decide then asks it for
-    its strongest model). A choice the user made is always kept."""
-    if choice not in ("", "auto") or os.environ.get("OCULIZ_FAKE_BRAIN") == "1":
-        return await resolve(choice)
-    connected = await registry.connected_tools()
-    for tool in BEST_ORDER:
-        if tool in connected and tool not in LOCAL_ONLY and tool != "oculiz_ai":
-            model = await _model_for(tool)
-            if model:
-                return tool, model
-    return await resolve(choice)
+async def stand_in(tool: str) -> tuple[str, str] | None:
+    """Oculiz AI, for the rest of a request whose AI (`tool`, one of the user's own) failed or never began to answer
+    (bug 182); None when there is no Oculiz AI to turn to. The saved choice stays as the user left it."""
+    if tool in ("", "fake", "oculiz_ai") or "oculiz_ai" not in await registry.connected_tools():
+        return None
+    model = await _model_for("oculiz_ai")
+    return ("oculiz_ai", model) if model else None
+
+
+def stand_in_line(tool: str) -> str:
+    line = f"{label(tool)} didn't answer, so Oculiz AI is doing this one."
+    if current_choice() in ("", "auto"):  # not an AI they picked: nothing to go back from
+        return line
+    return line + ' To stay with Oculiz AI, say "go back to Oculiz".'
 
 
 async def resolve(choice: str) -> tuple[str, str]:

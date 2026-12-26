@@ -100,7 +100,7 @@ def _escaped(s: str, start: int) -> str:
 _WORDS = r'"'
 ENGINE_FORMS = {
     "step": _WORDS, "files": _WORDS, "make": _WORDS, "job": _WORDS, "web": _WORDS, "pc": _WORDS, "play": _WORDS,
-    "yours": _WORDS,
+    "yours": _WORDS, "switch_ai": _WORDS,
     "routine": r'(?:save|run)\s+"', "screen": r"$",
     "office": r"[A-Za-z]\w*(?:\.\w|\(|\s*=)|each\s+\w+\s+in\b",  # a statement: Range("A1").Value = 1
 }

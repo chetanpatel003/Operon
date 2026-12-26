@@ -160,9 +160,11 @@ async def test_saying_no_to_the_send_sends_nothing(drive):
 def test_the_send_card_says_to_whom():
     obs = Observation(lane=Lane.DESKTOP, controls=(Control(ref=1, role="textbox", name="Type a message to Chetan De Gea"),),
                       where="WhatsApp", title="WhatsApp")
-    assert asked_send.send_card(obs, "Send 1 selected") == "Send it to Chetan De Gea on WhatsApp now?"
+    assert asked_send.send_card(obs, "Send 1 selected") == \
+        "Send it to Chetan De Gea on WhatsApp now? I can't read the message box."
     bare = Observation(lane=Lane.DESKTOP, controls=(), where="WhatsApp", title="WhatsApp")
-    assert asked_send.send_card(bare, "Send") == 'Send it now? Oculiz will press "Send" on WhatsApp.'
+    assert asked_send.send_card(bare, "Send") == (
+        'Send it now? Oculiz will press "Send" on WhatsApp. I can\'t read the message box. I can\'t see who it goes to.')
 
 
 def test_in_a_task_that_sends_a_link_on_another_site_never_asks():

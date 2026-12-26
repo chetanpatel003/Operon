@@ -52,9 +52,9 @@ def test_status_endpoint_accepts_router_modes():
 def test_model_command_parsing():
     from backend.companion.intent import model_command
 
-    assert model_command("Route to the best model") == ("best", "")
-    assert model_command("switch to Claude") == ("claude", "")
-    assert model_command("go back to Oculiz") == ("auto", "")
-    assert model_command("use chatgpt for this and summarize the sheet") == ("gpt4o", "summarize the sheet")
+    assert model_command("Route to the best model") == "best"
+    assert model_command("switch to Claude") == "claude"
+    assert model_command("go back to Oculiz") == "auto"
+    assert model_command("use chatgpt for this and summarize the sheet") is None  # bug 182: more than a switch is the AI's to read
     assert model_command("who is the best batsman") is None
     assert model_command("what is the best model for coding") is None

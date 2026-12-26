@@ -80,5 +80,5 @@ def test_a_line_is_an_attempt_by_its_first_word_only(line, attempt):
 def test_the_words_are_the_languages_own():
     assert FIRST_WORDS >= set(_VERBS)
     src = inspect.getsource(loop.Engine._line) + inspect.getsource(loop.Engine._run_line)
-    read_here = {w for w in re.findall(r'"([a-z]+) "', src)} | {"screen"}
+    read_here = {w for w in re.findall(r'"([a-z_]+) "', src)} | {"screen"}
     assert read_here == ENGINE_WORDS  # a word the engine learns to read is added there too

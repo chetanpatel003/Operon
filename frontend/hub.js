@@ -1309,6 +1309,8 @@
     drawUsage();
     drawPlanLine();
   }
+  /** A paid plan: the one check on this side (the same rule as oculiz_account.PAID_PLANS and the server's requirePro). */
+  function paidPlan(u) { return !!u && (u.pro || u.plan === "pro" || u.plan === "max"); }
   function planLabel(p) { return { pro: "Pro", max: "Max", free: "Free", guest: "Free" }[p] || "Free"; }
   /** Usage as a ring: how much of this period's credits are used, coloured green → amber → red. */
   function usageState(u) {
@@ -1333,7 +1335,7 @@
     const name = p.nickname || (p.name || "").split(" ")[0] || (u && u.name) || "You";
     const btn = $("#hubUser");
     if (!btn) return;
-    const pro = u && (u.plan === "pro" || u.plan === "max");
+    const pro = paidPlan(u);
     btn.innerHTML = `<span class="avatar">${esc((name || "?").slice(0, 1).toUpperCase())}</span><span class="who"><b>${esc(name)}</b>
       <span class="plan-line ${pro ? "pro" : ""}">${!u ? "Connecting\u2026" : u.guest ? "Not signed in" : `${pro ? svg("crown") : ""}${planLabel(u.plan)} plan`}</span></span>`;
     let ring = $("#hubRing");
@@ -1369,7 +1371,7 @@
       setTimeout(() => { document.addEventListener("mousedown", outside, true); document.addEventListener("keydown", onKey); }, 0);
       pop._close = close;
     }
-    const pro = u.plan === "pro" || u.plan === "max";
+    const pro = paidPlan(u);
     pop.innerHTML = st ? `
       <div class="up-head"><span class="up-plan ${pro ? "pro" : ""}">${svg(pro ? "crown" : "sparkle")} ${planLabel(u.plan)} plan</span><span class="up-ring">${ringSvg(st)}</span></div>
       <div class="up-num"><b>${Math.floor(st.left).toLocaleString()}</b><span>of ${st.limit.toLocaleString()} credits left</span></div>
@@ -1405,7 +1407,7 @@
         <tr><td>A question to Oculiz AI</td><td>1</td></tr><tr><td>A question about your screen</td><td>~2</td></tr>
         <tr><td>An image (Image Studio)</td><td>3</td></tr><tr><td>A slide deck</td><td>15</td></tr><tr><td>A website</td><td>20</td></tr>
         ${window.oculizOwnKeys ? "<tr><td>Anything using your own AI key</td><td>0</td></tr>" : ""}</table>
-      <div class="hub-modal-actions"><button type="button" class="hub-ghost" data-close>Close</button>${u.plan === "pro" || u.plan === "max" ? "" : `<button type="button" class="hub-go" id="usPlans">${svg("crown")}<span>See plans</span></button>`}</div>`,
+      <div class="hub-modal-actions"><button type="button" class="hub-ghost" data-close>Close</button>${paidPlan(u) ? "" : `<button type="button" class="hub-go" id="usPlans">${svg("crown")}<span>See plans</span></button>`}</div>`,
     (m, close) => $("#usPlans", m)?.addEventListener("click", () => { close(); openPlans(); }));
   }
   function openPlans() {
@@ -1474,7 +1476,7 @@
   // ----------------------------------------------------------- public
   window.oculizHub = {
     open, toggleSidebar, onView, refreshHome, refreshUsage, openPlans, openUsage,
-    isPro: () => !!(S.usage && (S.usage.pro || S.usage.plan === "pro" || S.usage.plan === "max")),
+    isPro: () => paidPlan(S.usage),
     chatContext: () => ({ ...S.ctx }),
     clearChatContext: () => setCtx({}),
     onConversations(list) { S.conversations = list || []; },

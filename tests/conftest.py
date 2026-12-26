@@ -88,6 +88,15 @@ def _no_card_just_answered():
 
 
 @pytest.fixture(autouse=True)
+def _no_earlier_answers():
+    """Bug 188: one test's answers are never given to the next test's planner."""
+    from backend.companion.engine import answers
+
+    answers.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_catalogue(monkeypatch):
     """F103: OpenRouter's public model list is never fetched in a test (GET /api/capabilities asked for it, and the
     home guard now stops any host but this computer). A test that wants a catalogue patches its own in."""

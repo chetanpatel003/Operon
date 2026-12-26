@@ -49,7 +49,7 @@ def test_the_app_asks_for_engine_hard_only_when_escalated_on_oculiz_ai_and_liste
     assert engine_kind("claude", True) == brain.ENGINE         # the user's own AI: its best model, same kind
 
 
-async def test_escalated_auto_uses_the_users_strongest_ai_and_a_chosen_one_is_kept(monkeypatch):
+async def test_auto_is_oculiz_ai_and_a_chosen_one_is_kept(monkeypatch):
     monkeypatch.delenv("OCULIZ_FAKE_BRAIN", raising=False)
 
     async def connected():
@@ -66,14 +66,13 @@ async def test_escalated_auto_uses_the_users_strongest_ai_and_a_chosen_one_is_ke
     monkeypatch.setattr(brain, "pick", pick)
     monkeypatch.setattr(brain, "current_choice", lambda: "auto")
     assert await brain.for_screen() == ("oculiz_ai", "oculiz-ai")
-    assert await brain.for_screen(strong=True) == ("claude", "claude-opus-5-5")
     monkeypatch.setattr(brain, "current_choice", lambda: "gemini")
 
     async def resolve_screen(choice):
         return "gemini", "gemini-pro"
 
     monkeypatch.setattr(brain, "resolve_screen", resolve_screen)
-    assert await brain.for_screen(strong=True) == ("gemini", "gemini-pro")  # the user's pick stands
+    assert await brain.for_screen() == ("gemini", "gemini-pro")  # the user's pick stands
 
 
 class Escalating(ScriptedPlanner):

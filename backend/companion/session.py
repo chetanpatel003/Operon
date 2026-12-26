@@ -1888,6 +1888,9 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         _end_guide(turn, "new_task")
     if STATE.tasks.active is not None:
         STATE.tasks.park(STATE.tasks.active)
+    from .engine import answers
+
+    answers.clear()  # they said a new one: nothing from before is meant
     turn.tr.set_path("new_task")
     turn.tr.router(stage=1, profile="none", capture=False, rule="words:new_task")
     turn.emit({"type": "task", "title": "", "new": True})
@@ -2015,14 +2018,8 @@ async def _shortcuts(turn: "agent_loop.Turn", inp: TurnInput, user_text: str,
                                          can_undo=STATE.tasks.fresh_undo()))
     if sc is not None and sc.name == "model_switch":
         tr.router(stage=1, profile="none", capture=False, rule="shortcut:model_switch")
-        msg, rest = await _switch_model(turn, inp.mode, *sc.value)
-        if msg:
-            await _say_once(turn, "model_switch", msg, 30)
-            return None
-        user_text = rest
-        sc = router.shortcut(_router_request(inp, user_text, skill_start, guide_active=STATE.guide is not None,
-                                         can_undo=STATE.tasks.fresh_undo()),
-                             after="model_switch")
+        await _say_once(turn, "model_switch", await _switch_model(turn, inp.mode, sc.value), 30)
+        return None
     if sc is not None and sc.name == "autopilot_setting":
         # Part A (F263): words can't change the Autopilot switch; say where it is. Nothing changes, no model call.
         tr.router(stage=1, profile="none", capture=False, rule="words:autopilot_setting")
@@ -2138,17 +2135,16 @@ async def _undo_for_this_task(turn: "agent_loop.Turn") -> tasks.Undo | None:
     return None
 
 
-async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: str) -> tuple[str, str]:
-    """"Route to the best model", "switch to Claude", "go back to Oculiz":
-    (what to say, or "" to answer the rest of the request with the new AI)."""
+async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str) -> str:
+    """"Route to the best model", "switch to Claude", "go back to Oculiz": what to say."""
     from .. import edition
 
     if not edition.own_keys() and choice != "auto":
         # F51: v1 runs on Oculiz AI only: nothing else to switch or route to.
-        return edition.V1_SWITCH, ""
+        return edition.V1_SWITCH
     if choice not in ("auto", "best") and not await brain.is_connected(choice):
         # They asked for a specific AI that isn't connected: say so, keep the current one.
-        return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI.", ""
+        return f"{brain.label(choice)} isn't connected. You can add it in Oculiz, under Settings, Connect AI."
     STATE.choice[mode] = choice
     if mode == "companion":
         brain.set_choice(choice)  # saved: the engine and the orb's menu use it too
@@ -2159,12 +2155,10 @@ async def _switch_model(turn: "agent_loop.Turn", mode: str, choice: str, rest: s
     turn.emit({"type": "model", "choice": choice, "tool": stool, "model": smodel,
                "label": brain.label(stool) if stool else "Oculiz AI"})
     if not stool:
-        return brain.no_model_message(), ""  # nothing can answer: say why, not "switched to Oculiz AI"
-    if rest:
-        return "", rest
+        return brain.no_model_message()  # nothing can answer: say why, not "switched to Oculiz AI"
     if choice == "best":
-        return f"Okay, {brain.label(stool)} will handle this from here.", ""
-    return f"Okay, switched to {brain.label(stool)}.", ""
+        return f"Okay, {brain.label(stool)} will handle this from here."
+    return f"Okay, switched to {brain.label(stool)}."
 
 
 async def _say_once(turn: "agent_loop.Turn", path: str, msg: str, wait_s: float) -> None:

@@ -81,7 +81,9 @@ async def test_an_ai_assistants_page_is_known_by_its_address_whatever_the_box_is
 @pytest.mark.parametrize("name", ["Type a message to Tarun Mehra", "Add a comment", "Message", "Reply to thread"])
 async def test_a_box_that_goes_to_people_asks_whatever_the_model_would_say(cls, name):
     cards, _d, enters, asked = await run(name, cls=cls, answer=False)
-    assert cards == [f'Send "{WORDS}"?'] and enters == 0 and asked == []
+    assert len(cards) == 1 and cards[0].startswith(f'Send "{WORDS}"') and enters == 0 and asked == []
+    # bug 180: who gets it, when the box's own name says it; else the card says it isn't known
+    assert ("to Tarun Mehra" in cards[0]) if "Tarun" in name else "can't see who it goes to" in cards[0]
 
 
 @BOTH

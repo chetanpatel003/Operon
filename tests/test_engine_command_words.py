@@ -25,7 +25,7 @@ COMMANDS = {
     "step": 'step "Save it"', "routine": 'routine save "Morning"', "files": 'files "tidy my Downloads"',
     "make": 'make "a letter as a PDF"', "job": 'job "compare five phones"', "web": 'web "trains to Pune"',
     "pc": 'pc "volume 40"', "office": 'office Range("A1").Value = 1', "screen": "screen", "play": 'play "Yesterday" on spotify',
-    "yours": 'yours "Sign in"',
+    "yours": 'yours "Sign in"', "switch_ai": 'switch_ai "Claude"',
 }
 
 

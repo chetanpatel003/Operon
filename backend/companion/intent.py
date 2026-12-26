@@ -137,48 +137,11 @@ def is_yes_look(text: str) -> bool:
     return bool(t) and len(t) <= 60 and bool(_YES.match(t)) and bool(_YES_CORE.search(t))
 
 
-# ------------------------------------------------------------------ "switch to Claude" / "route to the best model"
-_TOOL_WORDS = {
-    "claude": "claude", "anthropic": "claude",
-    "chatgpt": "gpt4o", "chat gpt": "gpt4o", "gpt": "gpt4o", "openai": "gpt4o", "open ai": "gpt4o",
-    "gemini": "gemini", "google": "gemini",
-    "grok": "grok", "openrouter": "openrouter", "open router": "openrouter",
-    "perplexity": "perplexity", "mistral": "mistral", "deepseek": "deepseek", "deep seek": "deepseek",
-    "llama": "ollama", "ollama": "ollama", "groq": "groq",
-}
-_VERB = r"(?:switch|change|swap|go|move|route|send|hand|use|try|ask)"
-_BEST_RE = re.compile(
-    rf"\b{_VERB}\b[^.?!]{{0,28}}?\b(?:the\s+)?(?:best|smartest|strongest|most capable|top|better|bigger|smarter)\s+"
-    r"(?:model|ai|one|brain)\b", _I)
-_AUTO_RE = re.compile(
-    rf"\b{_VERB}\b\s+(?:it\s+)?(?:back\s+)?(?:to\s+)?(?:the\s+)?(?:oculiz(?:\s+ai)?|auto(?:matic)?|default|fast(?:est)?\s+(?:model|ai|mode))\b", _I)
-_TOOL_RE = re.compile(
-    rf"\b{_VERB}\b\s+(?:it\s+)?(?:back\s+)?(?:to\s+|over\s+to\s+)?(?:using\s+)?(?:the\s+)?"
-    rf"({'|'.join(sorted((re.escape(k) for k in _TOOL_WORDS), key=len, reverse=True))})\b(?:\s+(?:model|ai))?", _I)
+def model_command(text: str) -> str | None:
+    """The AI a request switches to ("auto", "best" or a tool id) when the switch is all it says, else None."""
+    from .engine import model_switch  # the app's one rule (bug 182)
 
-
-def model_command(text: str) -> tuple[str, str] | None:
-    """A spoken or typed request to change which AI answers:
-    "route to the best model", "switch to Claude", "go back to Oculiz".
-    Returns (choice, rest): choice is "best", "auto" or a tool id; rest is
-    whatever else they asked in the same breath ("" when it was only the
-    switch)."""
-    t = (text or "").strip()
-    if not t:
-        return None
-    for rx, kind in ((_BEST_RE, "best"), (_AUTO_RE, "auto"), (_TOOL_RE, "tool")):
-        m = rx.search(t)
-        if not m:
-            continue
-        choice = kind if kind != "tool" else _TOOL_WORDS[m.group(1).lower()]
-        rest = (t[:m.start()] + " " + t[m.end():]).strip(" ,.;:-!?")
-        for _ in range(3):
-            rest = re.sub(r"^(?:and|then|now|please|so|to|for (?:this|that|it|me)|instead)\b[\s,]*", "", rest,
-                          flags=_I).strip()
-        if len(rest.split()) < 3:
-            rest = ""
-        return choice, rest
-    return None
+    return model_switch.asked(text)
 
 
 # -- F16: one action on something (copy, open). Look is read-only, so these go to Query

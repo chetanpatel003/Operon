@@ -21,7 +21,7 @@ from typing import Optional, Sequence
 
 from ...same_name import fold, letters, program, visible
 from . import direct as direct_mod
-from . import config, instant as instant_mod, modes
+from . import answers, config, instant as instant_mod, modes
 from .actor import GateActor
 from .killswitch import KillSwitch
 from .late_windows import LateWindows
@@ -89,6 +89,10 @@ LAST_EXCHANGE: Optional[dict] = None  # the last request and Oculiz's reply ({"w
 HAND_OVER_S = 300.0  # signing in, a code from a phone, copying a key: longer than a yes or no
 FOLLOW_UP_S = 15 * 60  # a reply older than this isn't what "it" or "that" means
 LAST_TASK: Optional[dict] = None  # E3: the last finished task ({"goal", "steps"}), in memory only, for `routine save`  # the task in progress, for the stop and Esc routes
+
+
+def _task_id(turn) -> str:
+    return str(getattr(getattr(turn, "task", None), "id", "") or "")
 
 
 def earlier_request(turn, words: str) -> str:
@@ -930,7 +934,7 @@ class FilesHost:
         t.files_screen, t.files_unable = screen, None
         t.files_now = what
         t.files_step = what  # one step of the engine's task: Files does only it (terminal/engine._user)
-        t.work = work  # `make`: a finished thing to write; loop.decide gives it the strongest AI
+        t.work = work  # `make`: a finished thing to write; Oculiz AI writes it with its strongest model
         if not str(getattr(t, "user_text", "") or "").strip():
             t.user_text = what  # never an empty REQUEST (session._engine_setup normally gives the user's own words)
         try:
@@ -1269,7 +1273,7 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
                  task_id=f"eng-{getattr(turn, 'turn_id', '') or int(time.time())}", last_task=LAST_TASK,
                  earlier=earlier_request(turn, words),
                  last_exchange=LAST_EXCHANGE if LAST_EXCHANGE and time.time() - LAST_EXCHANGE["at"] < FOLLOW_UP_S
-                 else None,
+                 else None, answered=answers.given(_task_id(turn)),
                  live=config.live_on(), instant=inst or backup, pointer=POINTER,
                  player=PLAYER_FACTORY(turn, host) if PLAYER_FACTORY is not None else PlayHost(turn, host),
                  opener=OPENER_FACTORY(turn, host) if OPENER_FACTORY is not None else OpenHost(turn, host),
@@ -1308,6 +1312,9 @@ async def _run(turn, host, words: str, live_task: Optional[str], again: bool = F
     # (live, 19 Dec: after "find the file called notes test", "what's in it" answered about the video on screen)
     files_said = [str(x) for x in (getattr(turn, "said_lines", None) or [])[said_before:] if x]
     reply = res.line or (ui.said[-1] if ui.said else "") or " ".join(files_said[-2:])
+    if res.outcome != PLANNED:
+        # a try that was stopped or failed is no answer, but what it found on the web still is one
+        answers.keep(_task_id(turn), words, reply if res.outcome == DONE else "", tuple(eng.found))
     if res.outcome != PLANNED and reply:
         LAST_EXCHANGE = {"words": words, "reply": reply[:600], "at": time.time()}
     live.report(live_task, res.outcome, res.line if res.outcome != PLANNED else plan_summary(res.tasks.card_lines()))

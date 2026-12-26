@@ -805,8 +805,7 @@ async def decide(profile: Profile, turn: Turn, host, obs: Observation) -> bool:
         tool, model = ("local" if turn.find_path else "skill"), ""
     else:
         try:
-            work = bool(getattr(turn, "work", False))
-            tool, model = await (brain.for_work if work else brain.resolve)(st.choice.get(mode, "auto"))
+            tool, model = await brain.resolve(st.choice.get(mode, "auto"))
             if shot is not None and tool in brain.LOCAL_ONLY:
                 tool, model = await brain.resolve_screen(st.choice.get(mode, "auto"))  # never Ollama with a screenshot
         except brain.NoScreenModel as e:
