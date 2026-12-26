@@ -30,6 +30,7 @@ class LateWindows:
         self._until = pressed_at + SETTLE_S
         self._watch = getattr(getattr(driver, "host", None), "watch", None)
         self._over = threading.Event()
+        self._screen = platform.get()  # the one the task worked on, whatever is asked for later (bug 164)
         self._thread = threading.Thread(target=self._run, name="oculiz-late-windows", daemon=True)
 
     def start(self) -> "LateWindows":
@@ -41,7 +42,7 @@ class LateWindows:
         if self._over.is_set() or time.monotonic() > self._until:
             return
         try:
-            stack = platform.get().windows().stack
+            stack = self._screen.windows().stack
         except Exception:
             return
         got = {(self._pid, int(w.get("hwnd") or 0)) for w in stack
