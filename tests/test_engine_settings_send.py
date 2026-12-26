@@ -3,6 +3,8 @@ the screen proves it is that message to that person. Made-up names throughout.""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
@@ -14,7 +16,7 @@ from backend.companion.engine.instant import Memory, match
 from backend.companion.engine.loop import DONE, Engine
 from backend.companion.engine.modes import Mode
 from backend.companion.engine.nowindow import NoWindow
-from backend.companion.engine.planner import ScriptedPlanner
+from backend.companion.engine.planner import PlannerError, ScriptedPlanner
 from backend.companion.platform import recipes, settings_pages
 from tests.engine_fakes import DirectActor, RecHost
 
@@ -95,8 +97,9 @@ async def test_with_settings_in_front_it_is_clicked_through(acting, monkeypatch)
         return Outcome(True, "Opened.")
 
     d = _settings_window()
+    d.scope = SimpleNamespace(window={"app": "System Settings"})
     actor = DirectActor(d)
-    eng = Engine(goal="go to display settings", driver=d, planner=ScriptedPlanner([]), host=RecHost(), actor=actor, mode=Mode.DRIVE,
+    eng = Engine(goal="go to display settings", driver=d, planner=ScriptedPlanner([], fail=PlannerError("busy")), host=RecHost(), actor=actor, mode=Mode.DRIVE,
                  instant=match("go to display settings", memory=Memory()), direct=do)
     res = await eng.run()
     assert res.outcome == DONE and not opened
@@ -111,7 +114,8 @@ async def test_a_name_that_is_not_there_opens_by_its_address(acting):
         return Outcome(True, "Opened display settings.")
 
     d = FakeDriver([Screen("s", [FakeControl("listitem", "Anzeige")], where="Einstellungen", title="Einstellungen")], lane=Lane.DESKTOP)
-    eng = Engine(goal="go to display settings", driver=d, planner=ScriptedPlanner([]), host=RecHost(), actor=DirectActor(d),
+    d.scope = SimpleNamespace(window={"app": "System Settings"})
+    eng = Engine(goal="go to display settings", driver=d, planner=ScriptedPlanner([], fail=PlannerError("busy")), host=RecHost(), actor=DirectActor(d),
                  mode=Mode.DRIVE, instant=match("go to display settings", memory=Memory()), direct=do)
     res = await eng.run()
     assert res.outcome == DONE and opened == [Call("page", "display")]

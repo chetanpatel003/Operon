@@ -31,7 +31,8 @@ Opening is the planner's (Chetan, 25 Dec 2026, changing the decision of 16 Dec f
 "start" or "launch" and a name can mean a control on the screen, what was just talked about, an installed app or a
 site, and these rules read only the words ("start screen sharing" in a call opened the Mac's Screen Sharing app). "open <app>" and
 "open <site>" (<x> kholo) are still matched, as a backup (BACKUP): loop._open_anyway runs them only when the planner
-can't be reached, an installed app before the website of the same name.
+can't be reached, an installed app before the website of the same name. The same goes for a settings page and one of
+the user's own folders ("open display settings", "open my downloads"), alone or with other commands (is_backup).
 
 Not instant (to the planner): words with a joiner (and, then, to, in, into, on, with, for, from, at, after, before,
 until, that, which, if) or the punctuation , ; : ! ? (a few fixed phrases, "undo that" and "click that", are fine).
@@ -248,7 +249,13 @@ class Instant:
     app: str = ""  # open_site: the name the words gave, when it may be an app's too ("" for an address or "website")
 
 
-BACKUP = frozenset({"open", "open_site"})  # never before the planner: only when it can't be reached
+BACKUP = frozenset({"open", "open_site", "settings"})  # never before the planner: only when it can't be reached
+
+
+def is_backup(inst: Optional[Instant]) -> bool:
+    """It opens something by its name (an app, a site, a settings page, a folder of the user's): the planner's to weigh."""
+    return inst is not None and (inst.kind in BACKUP or inst.kind == "direct"
+                                 and any(getattr(c, "kind", "") in ("page", "folder") for c in inst.commands))
 
 
 @dataclass(frozen=True)

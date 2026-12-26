@@ -11,6 +11,7 @@ import pytest
 from backend.companion.autopilot.fake_driver import FakeControl, FakeDriver, Screen
 from backend.companion.autopilot.types import CommandKind, Lane
 from backend.companion.engine import entry, instant as I, modes
+from backend.companion.engine.direct import Call, Outcome
 from backend.companion.engine.loop import DONE, FAILED, Engine
 from backend.companion.engine.modes import Mode
 from backend.companion.engine.planner import PlannerError, ScriptedPlanner
@@ -154,3 +155,89 @@ async def test_with_the_planner_down_opening_still_works_everywhere(world, monke
         assert len(host.opened) == 1 and launched == []
     else:
         assert launched == ["spotify"] and host.opened == []
+
+
+# -- settings pages and folders: the same rule ----------------------------------------------------------------------------------
+PLACES = {"open display settings": Call("page", "display"), "wifi settings kholo": Call("page", "Wi-Fi"),
+          "open settings": Call("page", "Settings"), "open my downloads": Call("folder", "Downloads"),
+          "show the pictures folder": Call("folder", "Pictures")}
+
+
+async def place(goal, planner, mode=Mode.DRIVE, controls=("Downloads", "Display settings")):
+    modes.set_consent(Mode.DRIVE, True)
+    did = []
+
+    async def direct(call, named):
+        did.append(call)
+        return Outcome(True, f"Opened {call.what}.")
+    try:
+        d = FakeDriver([Screen("s", [FakeControl("button", n) for n in controls], title="Player", where="Chatter")],
+                       lane=Lane.DESKTOP)
+        actor = DirectActor(d)
+        res = await Engine(goal=goal, driver=d, planner=planner, host=RecHost(), actor=actor, opener=Opener(), mode=mode,
+                           instant=I.match(goal, now=0, memory=I.Memory()), direct=direct).run()
+        return res, actor, did
+    finally:
+        modes.set_consent(Mode.DRIVE, False)
+
+
+@pytest.mark.parametrize("goal, ref, name", [("open my downloads", 1, "Downloads"),
+                                             ("open display settings", 2, "Display settings")])
+async def test_a_button_of_that_name_is_pressed_and_no_folder_or_page_opens(goal, ref, name):
+    plan = ScriptedPlanner([f'click @{ref} "{name}"\n', 'done "Here it is."\n'])
+    res, actor, did = await place(goal, plan)
+    assert did == [] and [c[0].kind for c in actor.calls] == [CommandKind.CLICK] and res.outcome == DONE
+
+
+@pytest.mark.parametrize("goal", [*PLACES, "open my downloads and set the volume to 40"])
+async def test_no_page_or_folder_opens_before_the_planner(goal):
+    plan = ScriptedPlanner(['done "Nothing to open."\n'])
+    _res, _a, did = await place(goal, plan, mode=Mode.DRY_RUN)
+    assert did == [] and plan.requests
+
+
+@pytest.mark.parametrize("mode", [Mode.DRY_RUN, Mode.DRIVE])
+@pytest.mark.parametrize("goal, call_", PLACES.items())
+async def test_the_page_or_folder_opens_when_the_planner_cant_be_reached(goal, call_, mode):
+    res, _a, did = await place(goal, down(), mode)
+    assert did == [call_] and res.outcome == DONE
+
+
+async def test_everything_asked_with_a_folder_is_done_by_the_backup():
+    res, _a, did = await place("open my downloads and set the volume to 40", down())
+    assert [c.kind for c in did] == ["folder", "set"] and res.outcome == DONE
+
+
+@pytest.mark.parametrize("goal", ["open display settings", "open my downloads"])
+async def test_what_the_planner_opens_here_ends_a_request_that_was_only_that(goal):
+    plan = ScriptedPlanner([f'pc "{goal}"\n'])
+    res, _a, did = await place(goal, plan)
+    assert did == [PLACES[goal]] and res.outcome == DONE and len(plan.requests) == 1
+
+
+async def test_a_plain_setting_still_needs_no_planner():
+    plan = ScriptedPlanner([])
+    res, _a, did = await place("volume 40", plan)
+    assert [c.kind for c in did] == ["set"] and plan.requests == [] and res.outcome == DONE
+
+
+@pytest.mark.engine_routing
+@pytest.mark.parametrize("mode", [Mode.DRY_RUN, Mode.DRIVE])
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("up", [True, False])
+@pytest.mark.parametrize("words", ["open my downloads", "open display settings"])
+async def test_a_folder_and_a_page_open_in_every_state(world, monkeypatch, words, up, state, mode):  # noqa: F811
+    install, said, _launched, _handed = world
+    install(state)
+    if mode == Mode.DRIVE:
+        modes.set_consent(Mode.DRIVE, True)
+        modes.set_mode(Mode.DRIVE)
+    did = []
+
+    async def ran(call, turn, host, named=False):
+        did.append(call)
+        return Outcome(True, "Opened it.")
+    monkeypatch.setattr(entry.direct_mod, "run", ran)
+    monkeypatch.setattr(entry, "PLANNER_FACTORY", (lambda: ScriptedPlanner([f'pc "{words}"\n'])) if up else down)
+    res = await asyncio.wait_for(entry.run(Turn(words), Host(), words), 10)
+    assert res.outcome == DONE and did == [PLACES[words]], (res.outcome, res.line, said)

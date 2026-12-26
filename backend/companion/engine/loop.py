@@ -1086,7 +1086,7 @@ class Engine:
         self.waits = 0
         # E7: an instant command matched before any model call (instant.match), and how to read the pointer
         # opening is the planner's (Chetan, 25 Dec 2026): the rule for it waits, in case the planner can't be reached
-        self._backup = instant if instant is not None and instant.kind in instant_mod.BACKUP else None
+        self._backup = instant if instant_mod.is_backup(instant) else None
         self.instant = None if self._backup is not None else instant
         self._direct = direct  # (Call, named) -> Outcome: this computer and its players, in the background
         self._direct_lines: list[str] = []  # what those did, said by code
@@ -1438,7 +1438,7 @@ class Engine:
 
     async def _open_anyway(self) -> Optional[EngineResult]:
         """The planner can't be reached and nothing was done yet: a request that is only "open <name>" is opened by the
-        rule (instant.BACKUP). An app here comes before the website of the same name. None: not such a request, or
+        rule (instant.is_backup). An app here comes before the website of the same name. None: not such a request, or
         nothing here to open by that name."""
         inst, self._backup = self._backup, None
         if inst is None or self.acted or self._ran:
@@ -1452,7 +1452,10 @@ class Engine:
                 pass
         self.trace.event("instant", kind=inst.kind, outcome="backup")
         self.instant = inst
-        return await self._instant()
+        res = await self._instant()
+        if res is None and inst.kind == "settings" and not self.acted:
+            res = await self._direct_instant(inst.commands)  # not on the screen: by its own address
+        return res
 
     def _all_that_was_asked(self, cmd: Command) -> bool:
         """The planner opened just what a request that is only "open <name>" names: nothing is left to look at."""
@@ -1561,7 +1564,8 @@ class Engine:
             except _Replan:
                 return None
             return self._result(DONE, f"Here's {ctl.name[:60]}.")
-        if page is not None and page.path and not self.no_window and self.mode == Mode.DRIVE:
+        if page is not None and page.path and not self.no_window and self.mode == Mode.DRIVE \
+                and settings_pages.is_settings(self._window()):  # a "Display" in any other window is something else
             if await self._page_by_clicks(page):
                 return self._result(DONE, f"Here's {page.key}.")
         return await self._direct_instant(inst.commands)
@@ -1747,6 +1751,8 @@ class Engine:
             else:
                 self._again = True
                 raise _Replan()
+        if self._backup is not None and list(calls) == list(self._backup.commands) and not self._direct_misses:
+            raise _Finish(self._result(DONE, " ".join(self._direct_lines)))  # just what was asked: nothing is left
         self._again = True  # whatever is left comes next; nothing on the screen changed
 
     @staticmethod
