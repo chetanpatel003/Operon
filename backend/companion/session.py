@@ -1888,6 +1888,9 @@ async def _resolve(turn: "agent_loop.Turn", inp: TurnInput, text: str, skill_sta
         _end_guide(turn, "new_task")
     if STATE.tasks.active is not None:
         STATE.tasks.park(STATE.tasks.active)
+    from .engine import answers
+
+    answers.clear()  # they said a new one: nothing from before is meant
     turn.tr.set_path("new_task")
     turn.tr.router(stage=1, profile="none", capture=False, rule="words:new_task")
     turn.emit({"type": "task", "title": "", "new": True})
