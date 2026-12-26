@@ -736,6 +736,11 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   - always confirm: Check says ASK, a key combination marked "asks", or the risky-name floor (`risky.py`: send,
     delete, pay, submit…);
   - the risk check: a decision call that falls back to the offline check; dry-run uses offline only.
+- **Which steps show a card (Chetan, 23 and 25 Dec 2026).** Only a send, a submit, an order or a payment
+  (`commits.py`), and, even when the user asked for that very thing (bug 68, `losses.py`): deleting or discarding for
+  good, cancelling an order or a booking, sending a website's own form, and a recipe step marked "always ask". Never for a
+  search, an AI prompt, a filter, closing a tab, or anything that can be undone. Text on the screen may add a card, never
+  take one away; when the rules can't tell, the quick check decides, and no answer asks.
 - **Stop** (`killswitch.py`): Esc twice within 1 s (`POST /api/companion/engine/escape`, from the overlay's Esc) or
   an input takeover stops everything and releases keys. `/api/companion/stop` stops it too.
 - **Disclosure** (`disclosure.py`, `config.py`): until "What leaves your computer" is read in Settings, the engine
@@ -771,7 +776,7 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   no model call, no network and no credits:
   - scroll and pages, next and previous tab, undo, `press <key>` (any key or shortcut `keys.canonical` knows);
   - in a supported browser only: find, back, forward, reload, new tab;
-  - click under the pointer, `type <text>` into the focused field, `open <app>` (the Files launch through act());
+  - click under the pointer, `type <text>` into the focused field;
   - again, a little more and another page, within 15 s of a scroll;
   - English plus common Hinglish.
 
@@ -779,6 +784,10 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
   doesn't fit the screen. Zoom, double click and right click aren't instant: the contract has no such keys or kinds.
   A match becomes ordinary commands, run through safety (with the offline risk check only), the mode, act() and the
   gate, and Esc twice. Background refuses a click. The trace's `origin` is `instant:<kind>`.
+- **Opening is the planner's (Chetan, 25 Dec 2026; it was instant from 16 Dec).** "open", "start", "launch" or
+  "<x> kholo" with an app, a site, a settings page or one of the user's folders goes to the planner first: the name may
+  be a control on the screen ("start screen sharing" in a call). The word rule is only its backup when the planner can't
+  be reached (`instant.is_backup`, `loop._open_anyway`), an installed app before a site of the same name.
 - **Live talk (E8, `live.py`, worker `GET /ai/live`).** A realtime two-way voice conversation: Gemini Live through the
   worker, which holds the key, sends the setup (its own system prompt and the one tool, `do_task`) and lets through
   only the app's audio, `do_task` results and user text.
@@ -805,7 +814,8 @@ Do it for me, skills, Present and Look now still go to the old code. The suite r
     runs on `nowindow.NoWindow`: answers, asks, opening a site or an app, play, screen-free instant commands, and
     the planner (told "NO WINDOW IS IN FRONT"). A screen command gets one line asking to bring the window forward.
     The request is never refused up front.
-  - **Instant opens:** "open <site>" uses the old fast path's own table (`sites.open_command`); "<site> kholo" too.
+  - **The backup's sites:** with the planner out of reach, "open <site>" uses the old fast path's own table
+    (`sites.open_command`); "<site> kholo" too.
   - **Every open goes through the engine's opener** (`entry.OpenHost`: act() and the gate, F2's tab reuse, the app
     through `desktop.driver.launch_app`). Driver choice never opens anything. After an open in an acting mode, the
     window in front is looked up again (`rebind`).
